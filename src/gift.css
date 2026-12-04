@@ -32,8 +32,14 @@
 .f-input span { flex: none; color: var(--text-2); font-size: 0.82rem; font-weight: 600; white-space: nowrap; }
 .f-hint { color: var(--text-2); font-size: 0.75rem; line-height: 1.45; min-height: 1em; }
 .f-opts { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.f-grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem; }
-.f-grid3 .f-input input { font-size: 0.92rem; }
+/* 三個欄位一樣寬排一列；視窗窄（或字級大）到放不下數字時自動換到下一列，不會把輸入的數字擠到看不到 */
+.f-grid3 { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.f-grid3 > .f-field { flex: 1 1 0; }
+/* 標題的高度不一樣（有的後面多一段小字、字級小的時候會折成兩行）：輸入框都貼齊同一列的下緣，三個框才會對齊 */
+.f-grid3 > .f-field > .f-input { margin-top: auto; }
+/* 輸入框至少放得下 4 位數（沒有指定寬度的話，輸入框自己會要 20 個字的寬度，三個欄位就排不進一列了） */
+.f-grid3 .f-input input { font-size: 0.92rem; width: 2.6rem; min-width: 2.6rem; }
+.f-grid3 .f-input.f-fixed span { flex: 1 0 auto; }
 .f-foot { display: flex; justify-content: flex-end; }
 
 /* 結果 */
