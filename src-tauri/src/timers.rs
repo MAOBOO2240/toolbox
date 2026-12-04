@@ -84,7 +84,7 @@ pub struct TimerCfg {
     pub keys: Vec<String>,
     /// 超逾回補（只在指派按鍵模式生效）
     pub overflow_comp: bool,
-    /// 按住重新計時（只在指派按鍵模式生效）：按住指派按鍵的期間一直重新計時，放開才開始倒數；
+    /// 按住重新計時（只在指派按鍵模式生效）：按住指派按鍵的期間一直重新計時（不看 CD），放開才開始倒數；
     /// 關閉時按住只算按一下
     pub hold_restart: bool,
     pub enabled: bool,
@@ -390,12 +390,12 @@ impl Engine {
                 *r = Rt::default();
                 continue;
             }
-            // 按住重新計時：指派按鍵還按著就一直重新計時（冷卻時間內不算），放開之後才開始倒數
+            // 按住重新計時：指派按鍵還按著就一直重新計時，放開之後才開始倒數。
+            // 按住的時候不看冷卻時間（CD 只擋「按一下」）；冷卻時間從最後一次重新計時、也就是放開的那一刻算起
             if cfg.hold_restart
                 && cfg.mode == "key"
                 && !held.is_empty()
                 && cfg.keys.iter().any(|b| held.iter().any(|(k, m)| input::matches(b, k, *m)))
-                && !in_cooldown(cfg, r, now)
             {
                 restart(cfg, r, now);
             }
@@ -1204,24 +1204,35 @@ mod tests {
     }
 
     #[test]
-    fn hold_restart_respects_cooldown() {
+    fn hold_restart_ignores_cooldown() {
         let t0 = Instant::now();
         let s = [("S".to_string(), 0u8)];
         let at = |ms: u64| t0 + Duration::from_millis(ms);
-        // 冷卻 4 秒：按住的時候，冷卻時間內不重新計時，冷卻一結束就重新計時一次
+        // 冷卻 4 秒、開著按住重新計時：按住的時候不看冷卻時間，每次都重新計時，剩餘時間一直是滿的
         let mut e = key_engine(true, 4_000, t0);
-        for ms in (100..=3900).step_by(100) {
+        for ms in (100..=6000).step_by(100) {
+            e.tick(at(ms), &s);
+            assert_eq!(remain(&e, at(ms)), 10_000, "{ms}");
+        }
+        // 放開之後才開始倒數
+        e.tick(at(8000), &[]);
+        assert_eq!(remain(&e, at(8000)), 8_000);
+        // 冷卻時間（擋「按一下」用的）從最後一次重新計時、也就是放開前那一刻算起：6 秒 + 4 秒
+        let c = &e.file.timers[0];
+        assert!(in_cooldown(c, &e.rt["a"], at(9_900)));
+        assert!(!in_cooldown(c, &e.rt["a"], at(10_000)));
+        // 冷卻時間內才開始按住（按下的那一下被冷卻擋掉）：按住照樣直接重新計時
+        let mut e = key_engine(true, 4_000, t0);
+        e.tick(at(1000), &[]);
+        assert_eq!(remain(&e, at(1000)), 9_000);
+        e.tick(at(1500), &s);
+        assert_eq!(remain(&e, at(1500)), 10_000);
+        // 關著：冷卻時間內外按住都不會重新計時（只算按下的那一下）
+        let mut e = key_engine(false, 4_000, t0);
+        for ms in (100..=6000).step_by(100) {
             e.tick(at(ms), &s);
         }
-        assert_eq!(remain(&e, at(3900)), 6_100);
-        e.tick(at(4000), &s);
-        assert_eq!(remain(&e, at(4000)), 10_000);
-        for ms in (4100..=7900).step_by(100) {
-            e.tick(at(ms), &s);
-        }
-        assert_eq!(remain(&e, at(7900)), 6_100);
-        e.tick(at(8000), &s);
-        assert_eq!(remain(&e, at(8000)), 10_000);
+        assert_eq!(remain(&e, at(6000)), 4_000);
     }
 
     #[test]
