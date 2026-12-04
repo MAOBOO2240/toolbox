@@ -33,6 +33,8 @@
 .iu-item.style { aspect-ratio: auto; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 0.3rem; padding: 0.45rem 0.35rem 0.5rem; }
 .iu-item.style .iu-ic { width: 100%; height: 8.4rem; }
 .iu-item.style .iu-ic img { object-fit: contain; }
+/* 格線的那一列要是固定的高度，圖片的 max-height 才有作用：不然比較高的頭像（配上長髮）會超出格子、蓋到下面的名稱 */
+.iu-item.style .iu-ic, .iu-big.style { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .iu-st-name {
   width: 100%; min-height: 2.6em;
   font-size: 0.72rem; line-height: 1.3; color: var(--text); text-align: center; word-break: break-all;
