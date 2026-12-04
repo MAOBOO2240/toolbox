@@ -1,0 +1,486 @@
+1796361905.88 [extbg] menu created err=
+1796361905.88 [extbg] bg started
+1796361906.05 [us] start ran /test.html body=false
+1796361906.16 [test] load:890x486 dpr=1 
+1796361906.16 [frame] load mb=true
+1796361906.20 [us] end ran n=1 /test.html
+1796361912.70 [test] resize:1024x599
+1796361913.89 [test] resize:890x486
+1796361915.08 [test] resize:1024x599
+1796361916.26 [test] resize:890x486
+1796361917.44 [test] resize:1024x599
+1796361918.84 [test] vis:hidden
+1796361918.88 [us] start ran /snap.html body=false
+1796361918.90 [snap] load h=599
+1796361920.52 [test] vis:visible
+1796361922.34 [test] resize:890x486
+1796361924.49 [test] vis:hidden
+1796361924.97 [snap] after-resize slide:1 h=486
+1796361927.33 [snap] slide:1
+1796361927.95 [snap] slide:2
+1796361929.09 [snap] slide:3
+1796361930.24 [snap] slide:4
+1796361932.28 [snap] after-resize slide:4 h=599
+1796361934.69 [snap] after-resize slide:4 h=486
+1796361938.57 [snap] after-resize slide:4 h=599
+1796361940.54 [snap] after-resize slide:4 h=486
+1796361943.92 [snap] after-resize slide:4 h=599
+1796361946.82 [snap] after-resize slide:4 h=486
+1796361948.35 [test] vis:visible
+1796361948.36 [test] resize:1024x599
+1796361948.36 [test] resize:890x486
+1796361974.41 [us] start ran /snap.html body=false
+1796361974.43 [snap] load h=486
+1796361977.24 [us] end ran n=2 /test.html
+1796361980.34 [test] vis:hidden
+1796361984.75 [us] start ran /test.html body=false
+1796361984.79 [test] load:890x486 dpr=1 ?new
+1796361984.80 [us] end ran n=3 /test.html
+1796361984.82 [frame] load mb=true
+1796361990.98 [test] vis:visible
+1796361991.00 [test] vis:hidden
+1796362002.94 [test] vis:hidden
+1796362002.96 [us] start ran /snap.html body=false
+1796362002.96 [snap] load h=486
+1796362005.89 [us] end ran n=4 /test.html
+1796362012.39 [us] end ran n=5 /test.html
+1796362014.72 [test] vis:hidden
+1796362014.74 [us] start ran /test.html body=false
+1796362014.74 [test] load:890x486 dpr=1 
+1796362014.74 [us] end ran n=6 /test.html
+1796362014.78 [frame] load mb=true
+1796362036.70 [test] resize:809x442
+1796362038.44 [test] resize:890x486
+1796362046.41 [test] vis:hidden
+1796362048.50 [test] vis:visible
+1796362050.50 [test] vis:visible
+1796362050.50 [test] vis:hidden
+1796362054.40 [us] start ran /test.html body=false
+1796362054.41 [test] load:890x486 dpr=1 
+1796362054.42 [us] end ran n=7 /test.html
+1796362054.45 [frame] load mb=true
+1796362063.67 [test] title typing=true
+1796362065.34 [test] title typing=false
+1796362069.26 [test] vis:hidden
+1796362069.33 [us] start ran /test.html body=false
+1796362069.35 [test] load:890x486 dpr=1 
+1796362069.36 [us] end ran n=8 /test.html
+1796362069.37 [frame] load mb=true
+1796362078.89 [test] vis:visible
+1796362086.98 [test] vis:hidden
+1796362093.17 [test] vis:visible
+1796362095.21 [test] vis:hidden
+1796362100.99 [test] vis:visible
+1796362103.04 [test] vis:hidden
+1796362108.87 [test] vis:visible
+1796362110.90 [test] vis:hidden
+1796362116.89 [test] vis:visible
+1796362118.92 [test] vis:hidden
+1796362124.85 [test] vis:visible
+1796362126.91 [test] vis:hidden
+1796362135.59 [test] vis:visible
+1796362137.65 [test] vis:hidden
+1796362142.29 [us] start ran /snap.html body=false
+1796362142.32 [snap] load h=486
+1796362145.26 [test] vis:visible
+1796362147.29 [test] vis:visible
+1796362147.30 [test] vis:hidden
+1796362150.85 [test] vis:hidden
+1796362154.48 [us] start ran /snap.html body=false
+1796362154.50 [snap] load h=486
+1796362157.23 [test] vis:visible
+1796362159.01 [test] vis:hidden
+1796362159.04 [us] start ran /snap.html body=false
+1796362159.05 [snap] load h=486
+1796362162.11 [test] vis:visible
+1796362163.35 [test] vis:hidden
+1796362164.51 [test] vis:visible
+1796362165.73 [test] vis:hidden
+1796362167.25 [test] vis:visible
+1796362168.78 [test] vis:hidden
+1796362168.81 [us] start ran /snap.html body=false
+1796362168.83 [snap] load h=486
+1796362170.86 [test] vis:visible
+1796362173.07 [test] vis:visible
+1796362173.09 [test] vis:hidden
+1796362177.17 [test] resize:809x442
+1796362180.17 [test] resize:890x486
+1796362183.65 [us] start ran /test.html body=false
+1796362183.67 [test] load:890x486 dpr=1 
+1796362183.67 [us] end ran n=9 /test.html
+1796362183.70 [frame] load mb=true
+1796362186.44 [test] resize:890x520
+1796362187.87 [test] resize:890x486
+1796362193.92 [test] vis:visible
+1796362193.92 [test] resize:890x486
+1796362193.92 [test] resize:890x520
+1796362193.99 [test] vis:hidden
+1796362194.37 [snap] after-resize slide:4 h=486
+1796362194.40 [snap] after-resize slide:4 h=486
+1796362198.69 [test] vis:visible
+1796362198.69 [test] vis:hidden
+1796362201.02 [test] vis:hidden
+1796362203.65 [test] vis:visible
+1796362205.66 [test] vis:visible
+1796362205.67 [test] vis:hidden
+1796362213.72 [test] vis:hidden
+1796362213.75 [us] start ran /snap.html body=false
+1796362213.75 [snap] load h=486
+1796362217.02 [us] end ran n=10 /test.html
+1796362221.56 [us] end ran n=11 /test.html
+1796362283.36 [test] vis:hidden
+1796362285.35 [test] vis:visible
+1796362296.14 [test] vis:hidden
+1796362299.16 [test] vis:visible
+1796362301.18 [test] vis:visible
+1796362301.18 [test] vis:hidden
+1796362311.52 [snap] load h=486
+1796362337.74 [test] vis:hidden
+1796362340.71 [test] vis:visible
+1796362342.19 [test] vis:visible
+1796362342.20 [test] vis:hidden
+1796362345.31 [test] title typing=true
+1796362346.41 [test] input:h
+1796362346.46 [test] input:he
+1796362346.53 [test] input:hel
+1796362346.59 [test] input:hell
+1796362346.65 [test] input:hello
+1796362347.66 [test] title typing=false
+1796362349.14 [test] title typing=true
+1796362350.23 [test] input:hellox
+1796362350.29 [test] input:helloxy
+1796362351.08 [test] title typing=false
+1796362352.00 [test] message {"__mbTyping":true}
+1796362352.00 [frame] pointerdown f hasFocus=false mb=true
+1796362352.01 [frame] focus hasFocus=true
+1796362352.01 [test] title typing=true
+1796362352.01 [test] message {"__mbTyping":false}
+1796362352.02 [frame] blur
+1796362352.02 [frame] window blur
+1796362352.02 [test] title typing=false
+1796362352.02 [test] message {"__mbTyping":true}
+1796362352.03 [frame] focus hasFocus=true
+1796362352.03 [test] title typing=true
+1796362353.07 [frame] input:f
+1796362353.13 [frame] input:fr
+1796362354.46 [test] title typing=false
+1796362354.46 [test] message {"__mbTyping":false}
+1796362354.47 [frame] blur
+1796362354.47 [frame] window blur
+1796362354.47 [frame] window blur
+1796362355.30 [test] title typing=true
+1796362356.52 [test] title typing=false
+1796362357.70 [test] title typing=true
+1796362358.80 [test] input:helloxyw
+1796362359.81 [test] title typing=false
+1796362366.15 [test] vis:hidden
+1796362366.18 [us] start ran /snap.html body=false
+1796362366.18 [snap] load h=486
+1796362375.13 [us] end ran n=12 /test.html
+1796362377.76 [test] vis:hidden
+1796362384.03 [us] start ran /snap.html body=false
+1796362384.04 [snap] load h=486
+1796362386.99 [test] vis:visible
+1796362389.01 [test] vis:visible
+1796362389.01 [test] vis:hidden
+1796362394.93 [test] vis:hidden
+1796362398.80 [test] vis:visible
+1796362400.83 [test] vis:visible
+1796362400.83 [test] vis:hidden
+1796362403.96 [us] start ran /test.html body=false
+1796362403.97 [test] load:890x486 dpr=1 
+1796362403.97 [us] end ran n=13 /test.html
+1796362404.02 [frame] load mb=true
+1796362412.25 [popup] opened opener=true
+1796362414.64 [popup] input:p
+1796362414.70 [popup] input:pp
+1796362418.89 [test] vis:hidden
+1796362422.84 [us] start ran /notitle.html body=false
+1796362422.84 [notitle] start
+1796362423.70 [notitle] done steps=40 total=861ms max=22ms
+1796362426.61 [notitle] input:n
+1796362426.67 [notitle] input:nt
+1796362430.49 [test] vis:visible
+1796362432.51 [test] vis:visible
+1796362432.52 [test] vis:hidden
+1796362442.69 [test] vis:hidden
+1796362445.12 [snap] after-resize slide:4 h=487
+1796362445.52 [snap] after-resize slide:4 h=487
+1796362445.52 [snap] after-resize slide:4 h=487
+1796362448.07 [snap] after-resize slide:4 h=363
+1796362452.33 [snap] after-resize slide:4 h=362
+1796362452.49 [snap] after-resize slide:4 h=362
+1796362454.95 [snap] after-resize slide:4 h=486
+1796362456.46 [test] resize:568x290
+1796362456.46 [test] vis:visible
+1796362456.47 [test] resize:890x486
+1796362458.53 [test] fullscreen on
+1796362458.54 [test] fullscreenchange true 890x486
+1796362458.59 [test] resize:1920x1080
+1796362460.73 [test] fullscreenchange false 1920x1080
+1796362460.77 [test] resize:890x486
+1796362464.00 [test] resize:1920x1080
+1796362466.34 [test] resize:1920x959
+1796362468.81 [test] resize:1920x1080
+1796362470.43 [test] resize:890x486
+1796362475.75 [test] vis:visible
+1796362475.75 [test] resize:568x290
+1796362475.76 [test] resize:890x486
+1796362475.88 [ext] opened
+1796362475.88 [ext] active:["http://127.0.0.1:8765/test.html"]
+1796362475.89 [ext] lastFocused:["http://127.0.0.1:8765/test.html"]
+1796362475.89 [ext] all:[["http://127.0.0.1:8765/test.html",true,1586516458],["about:blank",true,1586516461],["about:blank",true,1586516463],["about:blank",true,1586516465],["about:blank",true,1586516467],["http://127.0.0.1:8765/snap.html",true,1586516469],["https://example.com/",true,1586516471],["http://127.0.0.1:8765/test.html?new",true,1586516473],["chrome-extension://eamehjingoajmedombhecpkpagoadodo/popup.html",true,1586516528]]
+1796362476.01 [ext] native com.maoboo.uitest.edge → {"pong":"com.maoboo.uitest.edge","from":"host"} err=
+1796362476.01 [ext] native com.maoboo.uitest.chrome → {"pong":"com.maoboo.uitest.chrome","from":"host"} err=
+1796362476.19 [snap] after-resize slide:4 h=486
+1796362476.23 [snap] after-resize slide:4 h=486
+1796362484.00 [extbg] menu clicked mbtest
+1796362491.90 [ext] all:[["http://127.0.0.1:8765/test.html",true,1586516458],["about:blank",true,1586516461],["about:blank",true,1586516463],["about:blank",true,1586516465],["about:blank",true,1586516467],["http://127.0.0.1:8765/snap.html",true,1586516469],["https://example.com/",true,1586516471],["http://127.0.0.1:8765/test.html?new",true,1586516473],["chrome-extension://eamehjingoajmedombhecpkpagoadodo/popup.html",true,1586516530]]
+1796362491.90 [ext] opened
+1796362491.90 [ext] active:["http://127.0.0.1:8765/test.html"]
+1796362491.90 [ext] lastFocused:["http://127.0.0.1:8765/test.html"]
+1796362492.02 [ext] native com.maoboo.uitest.edge → {"pong":"com.maoboo.uitest.edge","from":"host"} err=
+1796362492.02 [ext] native com.maoboo.uitest.chrome → {"pong":"com.maoboo.uitest.chrome","from":"host"} err=
+1796362501.51 [test] vis:hidden
+1796362508.89 [test] vis:visible
+1796362512.11 [test] vis:hidden
+1796362515.63 [us] start ran /setck body=false
+1796362521.21 [us] start ran /us.html body=false
+1796362521.22 [us4] top - start pageRan=false ready=loading webview=undefined shared=null handler=MAOBOO ver=1.0 types=function,undefined,undefined
+1796362521.23 [uspage] top - webview=undefined extra=0
+1796362521.24 [uspage] top - blank webview=undefined marker=1
+1796362521.28 [us] start ran /usframe.html body=false
+1796362521.29 [us4] frame - start pageRan=false ready=loading webview=undefined shared=null handler=MAOBOO ver=1.0 types=function,undefined,undefined
+1796362521.29 [uspage] frame webview=undefined extra=0
+1796362521.33 [us] start ran /usinner.html body=false
+1796362521.34 [us4] top - pagefetch blocked
+1796362521.34 [uspage] top - reuse reused=false innerRan=true
+1796362521.34 [us4] top - xhr denied ok
+1796362523.24 [us4] top - xhr get status=200 method=GET referer=https://ref.example/ xtest=abc cookie=mbck=abc ua=true final=http://localhost:8765/xhr-echo?auto=1 hdr=true
+1796362523.25 [us4] top - xhr post status=200 bytes=true body={"a":"中文"} ctype=application/json
+1796362524.44 [us4] top - xhr stream chunks=3 text=data: 1|data: 2|data: 3|
+1796362531.97 [us4] top - menu set v1796362531959
+1796362531.97 [us4] top - change new="v1796362531959" remote=false
+1796362531.97 [us4] frame - change new="v1796362531959" remote=true
+1796362535.92 [us4] top - menu toggle on=true
+1796362543.77 [us4] top ?two=1&noxhr start pageRan=false ready=loading webview=undefined shared="v1796362531959" handler=MAOBOO ver=1.0 types=function,undefined,undefined
+1796362543.78 [uspage] top ?two=1&noxhr webview=undefined extra=0
+1796362543.78 [us] start ran /us.html body=false
+1796362543.78 [uspage] top ?two=1&noxhr blank webview=undefined marker=1
+1796362543.84 [us] start ran /usinner.html body=false
+1796362543.84 [us] start ran /usframe.html body=false
+1796362543.85 [uspage] top ?two=1&noxhr reuse reused=false innerRan=true
+1796362543.85 [us4] frame - start pageRan=false ready=loading webview=undefined shared="v1796362531959" handler=MAOBOO ver=1.0 types=function,undefined,undefined
+1796362543.85 [uspage] frame webview=undefined extra=0
+1796362550.61 [us4] top ?two=1&noxhr menu set v1796362550606
+1796362550.61 [us4] top ?two=1&noxhr change new="v1796362550606" remote=false
+1796362550.61 [us4] frame - change new="v1796362550606" remote=true
+1796362550.61 [us4] top - change new="v1796362550606" remote=true
+1796362550.62 [us4] frame - change new="v1796362550606" remote=true
+1796362555.23 [us4] top ?two=1&noxhr menu tab
+1796362555.50 [us] start ran /snap.html body=false
+1796362555.51 [snap] load h=486
+1796362566.20 [us] start ran /us.html body=false
+1796362566.21 [uspage] top - webview=undefined extra=0
+1796362566.22 [uspage] top - blank webview=undefined marker=1
+1796362566.27 [us] start ran /usframe.html body=false
+1796362566.27 [us] start ran /usinner.html body=false
+1796362566.28 [uspage] top - reuse reused=false innerRan=true
+1796362566.28 [uspage] frame webview=undefined extra=0
+1796362575.82 [us4] top - start pageRan=false ready=loading webview=undefined shared="v1796362550606" handler=MAOBOO ver=1.0 types=function,undefined,undefined
+1796362575.84 [us] start ran /us.html body=false
+1796362575.84 [uspage] top - webview=undefined extra=0
+1796362575.84 [uspage] top - blank webview=undefined marker=1
+1796362575.89 [us] start ran /usframe.html body=false
+1796362575.90 [us4] top - pagefetch blocked
+1796362575.90 [us] start ran /usinner.html body=false
+1796362575.90 [uspage] top - reuse reused=false innerRan=true
+1796362575.90 [us4] frame - start pageRan=false ready=loading webview=undefined shared="v1796362550606" handler=MAOBOO ver=1.0 types=function,undefined,undefined
+1796362575.91 [uspage] frame webview=undefined extra=0
+1796362575.94 [us4] top - xhr denied ok
+1796362577.84 [us4] top - xhr get status=200 method=GET referer=https://ref.example/ xtest=abc cookie=mbck=abc ua=true final=http://localhost:8765/xhr-echo?auto=1 hdr=true
+1796362577.84 [us4] top - xhr post status=200 bytes=true body={"a":"中文"} ctype=application/json
+1796362579.05 [us4] top - xhr stream chunks=3 text=data: 1|data: 2|data: 3|
+1796362597.26 [us4] top ?inst=1&noxhr start pageRan=false ready=loading webview=undefined shared="v1796362550606" handler=MAOBOO ver=1.0 types=function,undefined,undefined
+1796362597.28 [uspage] top ?inst=1&noxhr webview=undefined extra=0
+1796362597.29 [us] start ran /us.html body=false
+1796362597.36 [uspage] top ?inst=1&noxhr blank webview=undefined marker=1
+1796362597.36 [inst] ran v=1.0 ?inst=1&noxhr
+1796362597.36 [us] start ran /usframe.html body=false
+1796362597.36 [us4] frame - start pageRan=false ready=loading webview=undefined shared="v1796362550606" handler=MAOBOO ver=1.0 types=function,undefined,undefined
+1796362597.37 [uspage] frame webview=undefined extra=0
+1796362597.37 [us] start ran /usinner.html body=false
+1796362597.38 [uspage] top ?inst=1&noxhr reuse reused=false innerRan=true
+1796362618.65 [us4] top ?inst=2&noxhr start pageRan=false ready=loading webview=undefined shared="v1796362550606" handler=MAOBOO ver=1.0 types=function,undefined,undefined
+1796362618.66 [us] start ran /us.html body=false
+1796362618.66 [uspage] top ?inst=2&noxhr webview=undefined extra=0
+1796362618.70 [uspage] top ?inst=2&noxhr blank webview=undefined marker=1
+1796362618.71 [inst] ran v=2.0 ?inst=2&noxhr
+1796362618.73 [us] start ran /usframe.html body=false
+1796362618.73 [uspage] top ?inst=2&noxhr reuse reused=false innerRan=true
+1796362618.73 [us] start ran /usinner.html body=false
+1796362618.74 [us4] frame - start pageRan=false ready=loading webview=undefined shared="v1796362550606" handler=MAOBOO ver=1.0 types=function,undefined,undefined
+1796362618.74 [uspage] frame webview=undefined extra=0
+1796362636.42 [test] vis:visible
+1796362636.44 [test] vis:hidden
+1796362639.66 [test] vis:hidden
+1796362644.16 [us4] top ?multi=1&noxhr start pageRan=false ready=loading webview=undefined shared="v1796362550606" handler=MAOBOO ver=1.0 types=function,undefined,undefined
+1796362644.18 [us] start ran /us.html body=false
+1796362644.18 [uspage] top ?multi=1&noxhr webview=undefined extra=0
+1796362644.18 [uspage] top ?multi=1&noxhr blank webview=undefined marker=1
+1796362644.23 [us] start ran /usinner.html body=false
+1796362644.23 [inst] ran v=2.0 ?multi=1&noxhr
+1796362644.24 [uspage] top ?multi=1&noxhr reuse reused=false innerRan=true
+1796362644.24 [us] start ran /usframe.html body=false
+1796362644.25 [us4] frame - start pageRan=false ready=loading webview=undefined shared="v1796362550606" handler=MAOBOO ver=1.0 types=function,undefined,undefined
+1796362644.25 [uspage] frame webview=undefined extra=0
+1796362649.69 [uspage] top ?multi=1&noxhr multi opened=111
+1796362650.01 [multi] child 1 opener=true
+1796362650.02 [multi] child 2 opener=true
+1796362650.02 [multi] child 3 opener=true
+1796362667.45 [us] start ran /multi.html body=false
+1796362667.45 [multi] child 3 opener=true
+1796362673.62 [uspage] top ?multi=1&noxhr both top=1
+1796362673.92 [uspage] frame both frame=1
+1796362673.92 [multi] child 4 opener=true
+1796362673.97 [us] start ran /multi.html body=false
+1796362673.97 [multi] child 5 opener=true
+1796362692.63 [test] vis:visible
+1796362694.64 [test] vis:visible
+1796362694.65 [test] vis:hidden
+1796362697.06 [test] vis:hidden
+1796362700.31 [hdr] ua='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0' sec-ch-ua='"Chromium";v="157", "Microsoft Edge WebView2";v="157", "Not-A.Brand";v="99", "Microsoft Edge";v="157"'
+1796362700.39 [us] start ran /login.html body=false
+1796362700.40 [login] load ua=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0 brands=[{"brand":"Chromium","version":"157"},{"brand":"Microsoft Edge WebView2","version":"157"},{"brand":"Not-A.Brand","version":"99"},{"brand":"Microsoft Edge","version":"157"}]
+1796362704.06 [login] b1 open=window
+1796362704.08 [pop b1] loaded opener=true name=lp1 hist=1 size=480x420
+1796362705.09 [login] message from http://127.0.0.1:8765 {"tag":"b1","user":""}
+1796362705.25 [login] b1 closed=true cookie=login_b1=1
+1796362711.21 [login] b2 open=window
+1796362711.27 [provider] loaded origin=http://localhost:8765 opener=true
+1796362712.02 [pop b2] loaded opener=true name=lp2 hist=2 size=480x420
+1796362713.00 [login] message from http://127.0.0.1:8765 {"tag":"b2","user":""}
+1796362713.19 [login] b2 closed=true cookie=login_b1=1; login_b2=1
+1796362718.36 [login] b6 open=window
+1796362718.77 [pop b6] loaded opener=true name=lp6 hist=1 size=480x420
+1796362719.76 [login] message from http://127.0.0.1:8765 {"tag":"b6","user":""}
+1796362719.94 [login] b6 closed=true cookie=login_b1=1; login_b2=1; login_b6=1
+1796362725.63 [login] b8 open=window
+1796362725.65 [pop b8] loaded opener=true name=lp8 hist=1 size=480x420
+1796362728.83 [pop b8] input:a
+1796362728.89 [pop b8] input:ab
+1796362730.25 [us] start ran /snap.html body=false
+1796362730.28 [snap] load h=486
+1796362735.41 [login] c8 called close
+1796362735.43 [login] b8 closed=true cookie=login_b1=1; login_b2=1; login_b6=1
+1796362741.53 [login] b3 open=window
+1796362741.76 [pop b3] loaded opener=true name= hist=1 size=890x486
+1796362742.65 [login] message from http://127.0.0.1:8765 {"tag":"b3","user":""}
+1796362742.72 [login] b3 closed=true cookie=login_b1=1; login_b2=1; login_b6=1; login_b3=1
+1796362748.97 [login] b4 open=window
+1796362750.30 [us] start ran /login-pop.html body=false
+1796362750.31 [pop b4] loaded opener=true name= hist=1 size=890x486
+1796362751.31 [login] message from http://127.0.0.1:8765 {"tag":"b4","user":""}
+1796362751.36 [login] b4 closed=true cookie=login_b1=1; login_b2=1; login_b6=1; login_b3=1; login_b4=1
+1796362756.61 [us] start ran /post-echo body=false
+1796362756.62 [post] method=POST body=v=hello opener=false
+1796362764.98 [pop b7a] loaded opener=true name=same7 hist=1 size=890x486
+1796362767.28 [login] b7 w1=true w2=true same=true
+1796362767.31 [us] start ran /login-pop.html body=false
+1796362767.31 [pop b7b] loaded opener=true name=same7 hist=2 size=890x486
+1796362774.77 [us] start ran /login-pop.html body=false
+1796362774.77 [pop a1] loaded opener=false name= hist=1 size=890x486
+1796362782.54 [pop a2] loaded opener=true name= hist=1 size=890x486
+1796362796.68 [hdr] ua='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0' sec-ch-ua='"Chromium";v="157", "Microsoft Edge WebView2";v="157", "Not-A.Brand";v="99", "Microsoft Edge";v="157"'
+1796362796.78 [login] load ua=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0 brands=[{"brand":"Chromium","version":"157"},{"brand":"Microsoft Edge WebView2","version":"157"},{"brand":"Not-A.Brand","version":"99"},{"brand":"Microsoft Edge","version":"157"}]
+1796362800.15 [login] b1 open=window
+1796362800.18 [pop b1] loaded opener=true name=lp1 hist=1 size=480x420
+1796362801.17 [login] message from http://127.0.0.1:8765 {"tag":"b1","user":""}
+1796362801.34 [login] b1 closed=true cookie=login_b1=1
+1796362806.86 [login] b3 open=window
+1796362807.02 [pop b3] loaded opener=true name= hist=1 size=890x486
+1796362807.97 [login] message from http://127.0.0.1:8765 {"tag":"b3","user":""}
+1796362808.03 [login] b3 closed=true cookie=login_b1=1; login_b3=1
+1796362814.61 [test] vis:visible
+1796362816.29 [test] vis:visible
+1796362816.30 [test] vis:hidden
+1796362824.58 [test] vis:hidden
+1796362849.73 [test] vis:visible
+1796362864.08 [test] vis:hidden
+1796362872.27 [us] start ran /snap.html body=false
+1796362872.29 [snap] load h=486
+1796362885.68 [test] vis:visible
+1796362887.69 [test] vis:visible
+1796362887.71 [test] vis:hidden
+1796362898.45 [snap] load h=486
+1796362904.16 [test] vis:hidden
+1796362906.26 [test] vis:visible
+1796362908.27 [test] vis:visible
+1796362908.28 [test] vis:hidden
+1796362910.56 [test] vis:hidden
+1796362913.82 [hdr] ua='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0' sec-ch-ua='"Chromium";v="157", "Microsoft Edge WebView2";v="157", "Not-A.Brand";v="99", "Microsoft Edge";v="157"'
+1796362913.91 [us] start ran /login.html body=false
+1796362913.91 [login] load ua=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Edg/157.0.0.0 brands=[{"brand":"Chromium","version":"157"},{"brand":"Microsoft Edge WebView2","version":"157"},{"brand":"Not-A.Brand","version":"99"},{"brand":"Microsoft Edge","version":"157"}]
+1796362917.43 [login] b1 open=window
+1796362917.45 [pop b1] loaded opener=true name=lp1 hist=1 size=480x420
+1796362918.45 [login] message from http://127.0.0.1:8765 {"tag":"b1","user":""}
+1796362918.62 [login] b1 closed=true cookie=login_b1=1; login_b2=1; login_b6=1; login_b3=1; login_b4=1
+1796362928.28 [test] vis:visible
+1796362930.30 [test] vis:visible
+1796362930.32 [test] vis:hidden
+1796362935.30 [test] vis:hidden
+1796362937.40 [test] vis:visible
+1796362939.42 [test] vis:visible
+1796362939.42 [test] vis:hidden
+1796362944.03 [test] vis:hidden
+1796362946.14 [test] vis:visible
+1796362948.14 [test] vis:visible
+1796362948.15 [test] vis:hidden
+1796362997.19 [test] vis:hidden
+1796363008.90 [test] vis:visible
+1796363013.28 [us] start ran /tip.html body=false
+1796363013.28 [tip] load
+1796363016.86 [tip] over a1 path
+1796363016.89 [tip] over a1 svg
+1796363016.93 [tip] over a1 path
+1796363019.76 [tip] over a2 BUTTON
+1796363022.65 [tip] over a3 svg
+1796363025.56 [tip] over a4 BUTTON
+1796363028.42 [tip] over a5 path
+1796363028.45 [tip] over a5 svg
+1796363028.49 [tip] over a5 path
+1796363031.31 [tip] over a6 BUTTON
+1796363034.20 [tip] over b1 path
+1796363034.23 [tip] over b1 svg
+1796363034.28 [tip] over b1 path
+1796363037.10 [tip] over b2 svg
+1796363039.99 [tip] over b3 svg
+1796363042.90 [tip] over b4 svg
+1796363045.79 [tip] over b5 BUTTON
+1796363048.68 [tip] over a1 path
+1796363048.71 [tip] over a1 svg
+1796363048.74 [tip] over a1 path
+1796363052.68 [tip] over a4 BUTTON
+1796363056.65 [tip] over a5 path
+1796363056.68 [tip] over a5 svg
+1796363056.70 [tip] over a5 path
+1796363060.51 [tip] over go BUTTON
+1796363060.63 [tip] churn start
+1796363062.24 [tip] over c1 BUTTON
+1796363065.14 [tip] over c2 path
+1796363065.17 [tip] over c2 svg
+1796363065.19 [tip] over c2 path
+1796363065.38 [tip] over c2 path
+1796363065.63 [tip] over c2 path
+1796363065.88 [tip] over c2 path
+1796363066.13 [tip] over c2 path
+1796363066.38 [tip] over c2 path
+1796363066.63 [tip] over c2 path
+1796363066.88 [tip] over c2 path
+1796363067.13 [tip] over c2 path
+1796363071.07 [us] end ran n=14 /test.html
+1796363071.07 [us] start ran /test.html body=false
+1796363071.07 [test] load:890x486 dpr=1 
+1796363071.12 [frame] load mb=true
+1796363078.17 [test] resize:150x1
+1796363079.41 [test] resize:890x486
