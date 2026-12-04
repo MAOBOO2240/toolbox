@@ -605,12 +605,86 @@ def run():
     check("程式沒有當掉", app_proc.poll() is None, f"exit={app_proc.poll()}")
 
 
+MAIN_JS = """JSON.stringify({
+  rec: ['gacha', 'beauty', 'comet', 'star'].map((t) => { const r = OfficialPools._rec(t); return [t, !!r.hash, r.summary || '', r.period || null, r.checked || 0, r.tried || 0, r.held || null, r.foundDay || null]; }),
+  status: [...document.querySelectorAll('.off-main small')].map((e) => e.textContent),
+  gift: [!!document.querySelector('#fFengPer10E'), !!document.querySelector('#fFengPerE'), (document.querySelector('#fFengPer10E') || {}).value || '',
+         ((document.querySelector('#fFengPer10E') || {}).parentElement || {}).textContent || ''],
+  now: Date.now(), href: location.href,
+})"""
+
+
+def main_page_check():
+    """主畫面（用偵錯埠讀）：官網獎池第一次開啟程式有沒有去讀官網並套用；送禮買賣的欄位是不是新的"""
+    if ov.mode != "cdp":
+        log("沒有偵錯埠，主畫面的檢查跳過")
+        return
+    ws = None
+    for f, port in ov.cdp_ports():
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=5) as r:
+                targets = json.loads(r.read().decode("utf-8", "replace"))
+        except Exception:
+            continue
+        log("  偵錯埠", port, [(t.get("type"), t.get("url")) for t in targets])
+        for t in targets:
+            u = t.get("url", "")
+            if t.get("type") == "page" and "tauri.localhost" in u and not any(x in u for x in ("overlay.html", "notify.html", "web-")) and t.get("webSocketDebuggerUrl"):
+                ws = websocket.create_connection(t["webSocketDebuggerUrl"], timeout=10, suppress_origin=True)
+                break
+        if ws:
+            break
+    if not ws:
+        check("主畫面的偵錯連線接得上", False)
+        return
+
+    def js(expr):
+        ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": expr, "returnByValue": True}}))
+        end = time.time() + 10
+        while time.time() < end:
+            m = json.loads(ws.recv())
+            if m.get("id") == 1:
+                res = m.get("result", {}).get("result", {})
+                if "value" not in res:
+                    log("  （主畫面回傳）", json.dumps(m, ensure_ascii=False)[:600])
+                    return None
+                return json.loads(res["value"])
+        return None
+
+    # 開程式 5 秒後開始讀官網，四個工具一個一個讀；最多再等 60 秒
+    d = None
+    end = time.time() + 60
+    while time.time() < end:
+        d = js(MAIN_JS)
+        if d and all(x[5] and (x[1] or x[4] or time.time() * 1000 - x[5] > 20000) for x in d["rec"]):
+            break
+        time.sleep(2)
+    if not d:
+        check("主畫面讀得到官網獎池的紀錄", False)
+        return
+    for x, st in zip(d["rec"], d["status"] + [""] * 4):
+        log(f"  {x[0]}: 套用={x[1]} {x[2]!r} 活動時間={x[3]} 讀到={x[4]} 試過={x[5]} 保留={x[6]} 換新日={x[7]}")
+        log(f"      狀態文字：{st}")
+    check("官網獎池：第一次開啟程式，四個工具都去讀了官網（今天不一定是週三）", all(x[5] for x in d["rec"]), str([(x[0], bool(x[5])) for x in d["rec"]]))
+    check("官網獎池：四個工具都從真的官網讀到並套用了獎池", all(x[1] and x[2] for x in d["rec"]), " | ".join(f"{x[0]}:{x[2] or '沒套用'}" for x in d["rec"]) + " ‖ " + " | ".join(d["status"]))
+    check("官網獎池：都讀到活動時間", all(x[3] for x in d["rec"]), str([(x[0], (x[3] or {}).get("start"), (x[3] or {}).get("end")) for x in d["rec"]]))
+    check("官網獎池：沒有哪個工具卡在「機率加總差太多，沒有自動套用」", all(not x[6] for x in d["rec"]), str([(x[0], x[6]) for x in d["rec"]]))
+    g = d["gift"]
+    check("送禮買賣：欄位是「10 億楓幣 = 40 楓點」（舊的 1 億欄位不在了）", g[0] and not g[1] and g[2] == "40" and "10 億楓幣" in g[3], str(g))
+    ws.close()
+
+
 try:
     run()
 except Exception:
     log(traceback.format_exc())
     check("檢查過程沒有出錯", False, traceback.format_exc().strip().splitlines()[-1])
     shot("error")
+try:
+    main_page_check()
+except Exception:
+    log(traceback.format_exc())
+    check("主畫面的檢查沒有出錯", False, traceback.format_exc().strip().splitlines()[-1])
 
 for vk in (F13, F14, F15, LCTRL):
     kup(vk)
