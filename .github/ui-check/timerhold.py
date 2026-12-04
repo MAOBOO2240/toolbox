@@ -224,7 +224,7 @@ except Exception as e:
 
 # ---------- 準備程式資料：六支計時器（都是 10 分鐘，檢查期間不會時間到） ----------
 DUR = 600
-CD = 3.0
+CD = 8.0
 data_dir = os.path.join(os.environ["APPDATA"], "com.toolbox.desktop")
 shutil.rmtree(data_dir, ignore_errors=True)
 os.makedirs(data_dir, exist_ok=True)
@@ -518,14 +518,42 @@ def run():
     expect_full("開著：按住 F13 的時候一直是滿的（10:00）", s1, "HOLD", 0.6, up - 0.3)
     expect_from("開著：放開之後才開始倒數", s1, "HOLD", up, up + 0.6)
     expect_from("關著：按住只算按一下，從按下的那一刻一路倒數（和以前一樣）", s1, "TAP", 0.0, 0.6)
-    # 有 CD（3 秒）：按下時重新計時一次，之後每次 CD 結束（約 3 秒、6 秒）各一次；放開後不再重新計時
-    lag = 0.1  # 每 0.1 秒看一次，所以每次會晚一點點
-    r1, r2 = CD + lag / 2, 2 * CD + lag
-    edge = 0.45
-    expect_from("開著＋CD 3 秒：CD 還沒結束前不重新計時", s1, "HOLDCD", 0.0, 0.6, r1 - edge)
-    expect_from("開著＋CD 3 秒：第一次 CD 結束就重新計時一次", s1, "HOLDCD", r1, r1 + edge, r2 - edge)
-    expect_from("開著＋CD 3 秒：第二次 CD 結束再一次，放開之後不再重新計時", s1, "HOLDCD", r2, r2 + edge)
-    last_f13_cd = t0 + r2
+    # 有 CD（8 秒，比按住的 7.4 秒還長）：按住的時候不看 CD，和沒有 CD 的一樣一直是滿的；放開才開始倒數
+    expect_full("開著＋CD 8 秒：按住的時候不看 CD，一直是滿的", s1, "HOLDCD", 0.6, up - 0.3)
+    expect_from("開著＋CD 8 秒：放開之後才開始倒數", s1, "HOLDCD", up, up + 0.6)
+    t_cd = t0 + up  # HOLDCD 最後一次重新計時（放開的那一刻）
+
+    # ---- 1b. CD 只擋「很快按一下」：CD 內按一下不重新計時；CD 內按住照樣直接重新計時 ----
+    time.sleep(max(0.0, CD + 0.6 - (time.time() - t_cd)))  # 等 HOLDCD 的 CD 過了
+    t0 = time.time()
+    kdown(F13)  # 第一下：CD 已經過了，三支都重新計時
+    time.sleep(0.04)
+    kup(F13)
+    sb = sample(2.5, t0)
+    t2 = time.time() - t0
+    kdown(F13)  # 第二下：在 HOLDCD 的 CD（8 秒）內
+    time.sleep(0.04)
+    kup(F13)
+    sb += sample(1.5, t0)
+    t3 = time.time() - t0
+    rep = Repeater(F13)
+    kdown(F13)  # 還在 CD 內：按住 2.6 秒
+    rep.start()
+    sb += sample(2.6, t0)
+    rep.end()
+    kup(F13)
+    up = time.time() - t0
+    sb += sample(3.4, t0)
+    log(f"  第二下 {t2:.2f}s，按住 {t3:.2f}s～{up:.2f}s（CD 到 {CD:.0f}s 才結束）")
+    log("  HOLDCD", fmt(sb, "HOLDCD"))
+    log("  HOLD  ", fmt(sb, "HOLD"))
+    expect_from("開著＋CD：CD 過了之後很快按一下，照常重新計時", sb, "HOLDCD", 0.0, 0.5, t2 - 0.05)
+    expect_from("開著＋CD：CD 內很快按一下不重新計時（CD 照舊擋「按一下」）", sb, "HOLDCD", 0.0, t2 + 0.4, t3 - 0.05)
+    expect_from("同一下：沒有 CD 的 HOLD 有重新計時", sb, "HOLD", t2, t2 + 0.4, t3 - 0.05)
+    check("按住的這段時間都還在 CD 內", up < CD - 0.3, f"放開 {up:.2f}s，CD {CD:.0f}s")
+    expect_full("開著＋CD：CD 內按住，不看 CD 直接重新計時（一直是滿的）", sb, "HOLDCD", t3 + 0.6, up - 0.3)
+    expect_from("開著＋CD：CD 內按住之後，放開才開始倒數", sb, "HOLDCD", up, up + 0.6)
+    last_f13_cd = t0 + up
 
     # ---- 2. F14 很快按一下就放開（40 毫秒）：只算按一下，不會卡在「按住」 ----
     t0 = time.time()
