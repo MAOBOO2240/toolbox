@@ -178,6 +178,8 @@
   vertical-align: 1px;
   cursor: help;
 }
+/* 開關後面跟著說明的 ⓘ（超逾回補、按住重新計時）：開關和上面幾列的選項對齊，兩列的 ⓘ 也對齊 */
+.sw-tip { justify-self: start; display: inline-flex; align-items: center; gap: 0.55rem; color: var(--text-2); }
 .inline { display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap; font-size: 0.85rem; }
 .muted { color: var(--text-2); font-size: 0.75rem; }
 .val { min-width: 2.8rem; font-variant-numeric: tabular-nums; }

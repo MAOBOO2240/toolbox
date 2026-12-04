@@ -84,6 +84,9 @@ pub struct TimerCfg {
     pub keys: Vec<String>,
     /// 超逾回補（只在指派按鍵模式生效）
     pub overflow_comp: bool,
+    /// 按住重新計時（只在指派按鍵模式生效）：按住指派按鍵的期間一直重新計時，放開才開始倒數；
+    /// 關閉時按住只算按一下
+    pub hold_restart: bool,
     pub enabled: bool,
 }
 
@@ -99,6 +102,7 @@ impl Default for TimerCfg {
             repeat: 0,
             keys: Vec::new(),
             overflow_comp: false,
+            hold_restart: false,
             enabled: true,
         }
     }
@@ -265,6 +269,63 @@ fn in_cooldown(cfg: &TimerCfg, rt: &Rt, now: Instant) -> bool {
     }
 }
 
+/* ---------------- 按住的鍵（給「按住重新計時」用） ---------------- */
+
+struct Held {
+    /// 鍵名（和指派按鍵的寫法一樣，例如 "S"、"F8"、"Mouse4"）
+    key: String,
+    /// 按下當時按著的修飾鍵
+    mods: u8,
+    /// 虛擬鍵碼：用來向系統確認是不是真的還按著
+    vk: u32,
+    /// 系統回報過「按著」（之後系統說沒按著，就算放開了）
+    seen: bool,
+}
+
+/// 目前按住的鍵：全域監聽收到「按下」加進來、「放開」拿掉
+static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
+
+/// 全域監聽收到某個鍵按下（down = true）或放開
+pub fn on_hold(key: &str, mods: u8, vk: u32, down: bool) {
+    let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    h.retain(|x| x.key != key);
+    if down {
+        h.push(Held { key: key.to_string(), mods, vk, seen: false });
+    }
+}
+
+/// 全域監聽裝上或拆掉時：之前記的都不算（拆掉的期間收不到放開）
+pub fn clear_held() {
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
+/// 系統回報這個鍵現在是不是按著
+#[cfg(windows)]
+fn key_down(vk: u32) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    let down = |v: u32| unsafe { GetAsyncKeyState(v as i32) < 0 };
+    // 左右 Win 鍵在監聽裡合成同一個
+    down(vk) || (vk == 0x5B && down(0x5C))
+}
+
+/// 現在還按著的鍵：（鍵名, 按下當時的修飾鍵）。
+/// 放開的事件可能漏掉（例如按著的時候跳出系統的權限視窗、鎖定畫面），所以每次都向系統確認：
+/// 系統回報過按著、現在說沒按著，就當作放開了；系統從頭到尾都沒回報按著（查不到）的，照監聽收到的為準
+fn held_keys() -> Vec<(String, u8)> {
+    #[cfg_attr(not(windows), allow(unused_mut))]
+    let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner());
+    #[cfg(windows)]
+    h.retain_mut(|x| {
+        if key_down(x.vk) {
+            x.seen = true;
+            true
+        } else {
+            !x.seen
+        }
+    });
+    h.iter().map(|x| (x.key.clone(), x.mods)).collect()
+}
+
 /// 全域按鍵 / 滑鼠事件
 pub fn on_input(key: &str, mods: u8) {
     let Some(lock) = ENGINE.get() else { return };
@@ -292,8 +353,9 @@ pub fn on_input(key: &str, mods: u8) {
 }
 
 impl Engine {
-    /// 推進計時，回傳需要通知的計時器名稱
-    fn tick(&mut self, now: Instant) -> Vec<String> {
+    /// 推進計時，回傳需要通知的計時器名稱。
+    /// held：現在按住的鍵（鍵名, 修飾鍵）；不在監聽的時候（在本程式視窗、或只在新楓之谷時不是遊戲）給空的
+    fn tick(&mut self, now: Instant, held: &[(String, u8)]) -> Vec<String> {
         let mut out = Vec::new();
         let master = self.file.master_on;
         let long = self.file.prefs.notify == "long";
@@ -303,6 +365,15 @@ impl Engine {
             if !(master && cfg.enabled) {
                 *r = Rt::default();
                 continue;
+            }
+            // 按住重新計時：指派按鍵還按著就一直重新計時（冷卻時間內不算），放開之後才開始倒數
+            if cfg.hold_restart
+                && cfg.mode == "key"
+                && !held.is_empty()
+                && cfg.keys.iter().any(|b| held.iter().any(|(k, m)| input::matches(b, k, *m)))
+                && !in_cooldown(cfg, r, now)
+            {
+                restart(cfg, r, now);
             }
             match r.phase {
                 Phase::Running { start, total } => {
@@ -702,10 +773,13 @@ pub fn init(app: &AppHandle, path: PathBuf) {
             let game_fg = GAME_FG.load(Ordering::SeqCst);
             let game_only = GAME_ONLY.load(Ordering::SeqCst);
 
+            // 按住重新計時用：現在還按著的鍵。和按鍵觸發一樣，在本程式視窗裡、或只在新楓之谷時不是遊戲在前景，就不算
+            let held = if !info.is_self && (!game_only || info.is_game) { held_keys() } else { Vec::new() };
+
             // 鎖內只做計算；視窗操作與音效都在解鎖後進行，避免與主執行緒互相等待
             let (names, snaps, prefs, master, want, to_save, any_running, any_enabled) = {
                 let mut e = eng();
-                let names = e.tick(now);
+                let names = e.tick(now, &held);
                 let snaps = e.snapshot(now);
                 let prefs = e.file.prefs.clone();
                 let master = e.file.master_on;
@@ -1019,24 +1093,160 @@ mod tests {
         let later = t0 + Duration::from_millis(10_050);
 
         let mut e = engine("normal", 0, t0);
-        assert_eq!(e.tick(later).len(), 1);
+        assert_eq!(e.tick(later, &[]).len(), 1);
         assert!(matches!(e.rt["a"].phase, Phase::Done));
 
         let mut e = engine("key", 0, t0);
-        e.tick(later);
+        e.tick(later, &[]);
         assert!(matches!(e.rt["a"].phase, Phase::Over { .. }));
 
         let mut e = engine("count", 2, t0);
-        e.tick(later);
+        e.tick(later, &[]);
         assert!(matches!(e.rt["a"].phase, Phase::Running { .. }));
         assert_eq!(e.rt["a"].round, 2);
-        e.tick(t0 + Duration::from_millis(20_100));
+        e.tick(t0 + Duration::from_millis(20_100), &[]);
         assert!(matches!(e.rt["a"].phase, Phase::Done));
 
         let mut e = engine("count", 0, t0); // 無限
-        e.tick(later);
-        e.tick(t0 + Duration::from_millis(20_100));
+        e.tick(later, &[]);
+        e.tick(t0 + Duration::from_millis(20_100), &[]);
         assert!(matches!(e.rt["a"].phase, Phase::Running { .. }));
+    }
+
+    /// 一支指派了 S 的計時器（10 秒）
+    fn key_engine(hold: bool, cooldown_ms: u64, t0: Instant) -> Engine {
+        let c = TimerCfg { id: "a".into(), keys: vec!["S".into()], hold_restart: hold, cooldown_ms, ..cfg("key", false) };
+        let mut rt = HashMap::new();
+        let mut r = Rt::default();
+        restart(&c, &mut r, t0); // 按下的那一刻
+        rt.insert("a".to_string(), r);
+        Engine { file: TimersFile { timers: vec![c], ..TimersFile::default() }, rt, path: PathBuf::new(), dirty: false }
+    }
+
+    fn remain(e: &Engine, now: Instant) -> u64 {
+        e.snapshot(now)[0].remain_ms
+    }
+
+    #[test]
+    fn hold_restart_keeps_restarting_while_held() {
+        let t0 = Instant::now();
+        let s = [("S".to_string(), 0u8)];
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+
+        // 開著：按住的 3 秒內每次都重新計時，剩餘時間一直是滿的；放開後才開始倒數
+        let mut e = key_engine(true, 0, t0);
+        for ms in (100..=3000).step_by(100) {
+            e.tick(at(ms), &s);
+            assert_eq!(remain(&e, at(ms)), 10_000, "{ms}");
+        }
+        e.tick(at(5000), &[]);
+        assert_eq!(remain(&e, at(5000)), 8_000);
+
+        // 關著（預設）：按住只算按一下，從按下的那一刻開始倒數
+        let mut e = key_engine(false, 0, t0);
+        for ms in (100..=3000).step_by(100) {
+            e.tick(at(ms), &s);
+        }
+        assert_eq!(remain(&e, at(3000)), 7_000);
+
+        // 按住的是別的鍵：不算
+        let mut e = key_engine(true, 0, t0);
+        e.tick(at(3000), &[("D".to_string(), 0u8)]);
+        assert_eq!(remain(&e, at(3000)), 7_000);
+
+        // 組合鍵：指派 Ctrl+S，沒按 Ctrl 的 S 不算，有按才算
+        let mut e = key_engine(true, 0, t0);
+        e.file.timers[0].keys = vec!["Ctrl+S".into()];
+        e.tick(at(2000), &s);
+        assert_eq!(remain(&e, at(2000)), 8_000);
+        e.tick(at(2100), &[("S".to_string(), input::CTRL)]);
+        assert_eq!(remain(&e, at(2100)), 10_000);
+
+        // 不是「指派按鍵」模式：不算
+        let mut e = key_engine(true, 0, t0);
+        e.file.timers[0].mode = "normal".into();
+        e.tick(at(3000), &s);
+        assert_eq!(remain(&e, at(3000)), 7_000);
+
+        // 計時器關著、或總開關關著：不會被按住的鍵叫起來
+        let mut e = key_engine(true, 0, t0);
+        e.file.timers[0].enabled = false;
+        e.tick(at(1000), &s);
+        assert!(matches!(e.rt["a"].phase, Phase::Idle));
+        let mut e = key_engine(true, 0, t0);
+        e.file.master_on = false;
+        e.tick(at(1000), &s);
+        assert!(matches!(e.rt["a"].phase, Phase::Idle));
+    }
+
+    #[test]
+    fn hold_restart_respects_cooldown() {
+        let t0 = Instant::now();
+        let s = [("S".to_string(), 0u8)];
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // 冷卻 4 秒：按住的時候，冷卻時間內不重新計時，冷卻一結束就重新計時一次
+        let mut e = key_engine(true, 4_000, t0);
+        for ms in (100..=3900).step_by(100) {
+            e.tick(at(ms), &s);
+        }
+        assert_eq!(remain(&e, at(3900)), 6_100);
+        e.tick(at(4000), &s);
+        assert_eq!(remain(&e, at(4000)), 10_000);
+        for ms in (4100..=7900).step_by(100) {
+            e.tick(at(ms), &s);
+        }
+        assert_eq!(remain(&e, at(7900)), 6_100);
+        e.tick(at(8000), &s);
+        assert_eq!(remain(&e, at(8000)), 10_000);
+    }
+
+    #[test]
+    fn hold_restart_after_timeout_uses_overflow_comp() {
+        let t0 = Instant::now();
+        let s = [("S".to_string(), 0u8)];
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // 時間到之後（超時 3 秒）才按住：和按一下一樣，超逾回補開著就扣掉超時的時間
+        let mut e = key_engine(true, 0, t0);
+        e.file.timers[0].overflow_comp = true;
+        e.tick(at(10_050), &[]);
+        assert!(matches!(e.rt["a"].phase, Phase::Over { .. }));
+        e.tick(at(13_000), &s);
+        assert_eq!(remain(&e, at(13_000)), 7_000);
+        // 繼續按住：之後都是完整的時間
+        e.tick(at(13_100), &s);
+        assert_eq!(remain(&e, at(13_100)), 10_000);
+    }
+
+    #[test]
+    fn held_keys_follow_press_and_release() {
+        // 這個測試獨佔 HELD（其他測試不會動它）
+        clear_held();
+        on_hold("S", 0, 0x53, true);
+        on_hold("Mouse4", input::CTRL, 0x05, true);
+        // 測試機上沒有人真的按著：系統沒回報過「按著」的，照監聽收到的為準，還是算按住
+        let mut h = held_keys();
+        h.sort();
+        assert_eq!(h, vec![("Mouse4".to_string(), input::CTRL), ("S".to_string(), 0)]);
+        // 同一個鍵再按一次不會重複
+        on_hold("S", input::SHIFT, 0x53, true);
+        assert_eq!(held_keys().len(), 2);
+        on_hold("S", 0, 0x53, false);
+        assert_eq!(held_keys(), vec![("Mouse4".to_string(), input::CTRL)]);
+        clear_held();
+        assert!(held_keys().is_empty());
+    }
+
+    #[test]
+    fn old_timers_file_has_hold_off() {
+        // 舊版存的計時器沒有「按住重新計時」：讀進來是關的
+        let old = r#"{"timers":[{"id":"t1","name":"輪迴碑石","duration_ms":590000,"mode":"key","keys":["S"],"overflow_comp":true,"enabled":true}]}"#;
+        let f: TimersFile = serde_json::from_str(old).unwrap();
+        assert!(!f.timers[0].hold_restart && f.timers[0].overflow_comp);
+        // 存回去再讀：開關記得住
+        let mut f2 = f.clone();
+        f2.timers[0].hold_restart = true;
+        let back: TimersFile = serde_json::from_str(&serde_json::to_string(&f2).unwrap()).unwrap();
+        assert!(back.timers[0].hold_restart);
     }
 
     #[test]
@@ -1044,7 +1254,7 @@ mod tests {
         let t0 = Instant::now();
         let mut e = engine("key", 0, t0);
         e.file.master_on = false;
-        e.tick(t0 + Duration::from_secs(1));
+        e.tick(t0 + Duration::from_secs(1), &[]);
         assert!(matches!(e.rt["a"].phase, Phase::Idle));
         assert!(e.file.timers[0].enabled);
     }

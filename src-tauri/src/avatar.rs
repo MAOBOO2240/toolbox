@@ -2127,6 +2127,15 @@ fn style_gender(hair: bool, id: u32) -> &'static str {
     }
 }
 
+/// 同一個造型（不分顏色）的編號：髮型的顏色是個位數，臉型的顏色是百位數
+pub(crate) fn style_family(hair: bool, id: u32) -> u32 {
+    if hair {
+        id / 10 * 10
+    } else {
+        id - (id / 100 % 10) * 100
+    }
+}
+
 /// 遊戲資料裡所有的髮型或臉型（同一個造型的不同顏色只列一筆），新的在前面
 #[tauri::command]
 pub async fn beauty_styles(game_dir: Option<String>, kind: String) -> Result<Vec<StyleOut>, String> {
@@ -2142,7 +2151,7 @@ pub async fn beauty_styles(game_dir: Option<String>, kind: String) -> Result<Vec
             let mut seen = std::collections::HashSet::new();
             let mut out = Vec::new();
             for (id, name) in list {
-                let fam = if hair { id / 10 * 10 } else { id - (id / 100 % 10) * 100 };
+                let fam = style_family(hair, id);
                 if seen.contains(&fam) || !pkg.imgs.contains_key(&format!("{id:08}.img")) {
                     continue;
                 }
@@ -2358,6 +2367,33 @@ pub(crate) fn all_items(hint: Option<&str>) -> Result<(u32, Vec<(u32, &'static s
             out.push((id, folder, name));
         }
         Ok((version, out))
+    })
+}
+
+/// 髮型、臉型所在的資料夾
+pub(crate) const HAIR_DIR: &str = "Character/Hair";
+pub(crate) const FACE_DIR: &str = "Character/Face";
+
+/// 遊戲裡所有「有名稱、而且遊戲資料裡真的有」的髮型與臉型：（編號, 資料夾, 名稱）。
+/// 同一個造型的不同顏色只算一筆（編號是那個造型裡最小、而且真的有的那一個；髮型名稱去掉前面的顏色），
+/// 和美容美髮「變更髮型／臉型」列出來的一樣
+pub(crate) fn all_styles(hint: Option<&str>) -> Result<Vec<(u32, &'static str, String)>, String> {
+    with_ctx(hint, |ctx| {
+        let mut out = Vec::new();
+        for (hair, rel) in [(true, HAIR_DIR), (false, FACE_DIR)] {
+            let list = if hair { ctx.hair.clone() } else { ctx.face.clone() };
+            let pkg = ctx.data.package(rel)?;
+            let mut seen = std::collections::HashSet::new();
+            for (id, name) in list {
+                let fam = style_family(hair, id);
+                if seen.contains(&fam) || !pkg.imgs.contains_key(&format!("{id:08}.img")) {
+                    continue;
+                }
+                seen.insert(fam);
+                out.push((id, rel, if hair { strip_hair_color(&name).to_string() } else { name }));
+            }
+        }
+        Ok(out)
     })
 }
 

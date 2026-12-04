@@ -1,2 +1,3 @@
 docs/*.txt -text
 src-tauri/src/testdata/* binary
+src-tauri/data/* binary

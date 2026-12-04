@@ -6,18 +6,31 @@
  * - 大改版之後的小更新新增的道具也算在這次大改版裡，下一次大改版才整個換掉
  * - 程式一開啟就在背景檢查（遊戲檔沒變就不會重新讀）
  * - 點道具圖示：顯示遊戲裡的名稱與說明
+ * - 髮型、臉型也列（同一個造型的不同顏色只算一筆）：小圖是只畫頭的頭像，下面寫名稱
  * ========================================================== */
 if (typeof document !== "undefined") (() => {
   const CATS = [
     { id: "", name: "全部", color: "c-silver" },
     { id: "eqp", name: "裝備", color: "c-blue" },
     { id: "outfit", name: "點裝", color: "c-pink" },
+    { id: "hair", name: "髮型", color: "c-teal", style: true },
+    { id: "face", name: "臉型", color: "c-indigo", style: true },
     { id: "use", name: "消耗", color: "c-red" },
     { id: "setup", name: "裝飾", color: "c-green" },
     { id: "etc", name: "其他", color: "c-amber" },
     { id: "cash", name: "特殊", color: "c-purple" },
   ];
+  const HAIR = "Character/Hair", FACE = "Character/Face";
+  const isStyle = (folder) => folder === HAIR || folder === FACE;
+  /** 髮型、臉型的性別（照編號的千位數，和美容美髮一樣）："M"、"F"、""（共用） */
+  function styleGender(folder, id) {
+    const d = Math.floor(id / 1000) % 10;
+    const [male, female] = folder === HAIR ? [[0, 3, 5, 6], [1, 4, 7, 8]] : [[0, 3, 5, 7], [1, 4, 6, 8]];
+    return male.includes(d) ? "M" : female.includes(d) ? "F" : "";
+  }
   const catOf = (it) => {
+    if (it.folder === HAIR) return "hair";
+    if (it.folder === FACE) return "face";
     if (it.folder.startsWith("Character/")) return it.cash ? "outfit" : "eqp";
     if (it.folder === "Item/Consume") return "use";
     if (it.folder === "Item/Install") return "setup";
@@ -57,8 +70,16 @@ if (typeof document !== "undefined") (() => {
   }
   function fillIcon(el, png) {
     el.innerHTML = "";
-    if (png) { const img = new Image(); img.src = png; img.alt = ""; img.draggable = false; el.append(img); el.classList.remove("none"); }
-    else el.classList.add("none");
+    if (png) {
+      const img = new Image();
+      img.src = png;
+      img.alt = "";
+      img.draggable = false;
+      // 髮型、臉型的頭像放大兩倍（像素圖用整數倍才清楚；格子放不下時由樣式縮回格子裡）
+      if (el.closest(".iu-item.style")) img.addEventListener("load", () => { img.style.width = `${img.naturalWidth * 2}px`; }, { once: true });
+      el.append(img);
+      el.classList.remove("none");
+    } else el.classList.add("none");
   }
   async function flushIcons() {
     iconTimer = null;
@@ -67,18 +88,37 @@ if (typeof document !== "undefined") (() => {
     if (!keys.length) return;
     iconBusy = true;
     const gen = iconGen;
-    let pngs = [];
-    try { pngs = await invoke("item_icons_by_id", { gameDir: gameDir(), items: keys.map((k) => { const [f, id] = k.split("|"); return [f, Number(id)]; }) }); } catch (_) {}
+    const got = new Map(); // key → data URL 或 null
+    const split = keys.map((k) => { const [f, id] = k.split("|"); return [f, Number(id)]; });
+    // 道具：一次問一批
+    const normal = split.filter(([f]) => !isStyle(f));
+    if (normal.length) {
+      let pngs = [];
+      try { pngs = await invoke("item_icons_by_id", { gameDir: gameDir(), items: normal }); } catch (_) {}
+      normal.forEach(([f, id], i) => got.set(`${f}|${id}`, pngs[i] || null));
+    }
+    // 髮型、臉型：一個一個畫頭像
+    for (const [f, id] of split) {
+      if (!isStyle(f) || gen !== iconGen) continue;
+      got.set(`${f}|${id}`, await styleThumb(f, id));
+    }
     iconBusy = false;
     // 讀的過程中按了重新檢查：這批結果已經過期，丟掉
     if (gen !== iconGen) { if (wantIcon.size) flushIcons(); return; }
-    keys.forEach((k, i) => {
-      icons.set(k, pngs[i] || null);
-      if (pngs[i]) failedAt.delete(k); else failedAt.set(k, Date.now());
-      for (const el of wantIcon.get(k) || []) if (el.isConnected) fillIcon(el, pngs[i] || null);
+    for (const k of keys) {
+      const png = got.get(k) || null;
+      icons.set(k, png);
+      if (png) failedAt.delete(k); else failedAt.set(k, Date.now());
+      for (const el of wantIcon.get(k) || []) if (el.isConnected) fillIcon(el, png);
       wantIcon.delete(k);
-    });
+    }
     if (wantIcon.size) flushIcons();
+  }
+  /** 髮型、臉型的小圖：只畫頭（髮型配預設的臉、臉型配預設的髮型，和美容美髮「收藏的外觀」的頭像一樣） */
+  async function styleThumb(folder, id) {
+    const req = { game_dir: gameDir(), mode: "head", gender: styleGender(folder, id) || null };
+    req[folder === HAIR ? "hair" : "face"] = { id };
+    try { return (await invoke("beauty_render", { req })).png || null; } catch (_) { return null; }
   }
   const io = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((ents) => {
     for (const e of ents) {
@@ -109,14 +149,15 @@ if (typeof document !== "undefined") (() => {
     box.hidden = !recs.length;
   }
 
-  function renderCats(items) {
+  function renderCats(items, searching) {
     const box = $("#iuCats");
     box.innerHTML = "";
     const count = {};
     for (const it of items) count[it.cat] = (count[it.cat] || 0) + 1;
     for (const c of CATS) {
       const n = c.id ? count[c.id] || 0 : items.length;
-      if (c.id && !n) continue;
+      // 沒有新增的分類不列；髮型、臉型例外（沒在搜尋時一直都在，點進去會說明）
+      if (c.id && !n && !(c.style && !searching)) continue;
       const b = document.createElement("button");
       b.className = `cbtn small ${c.color}` + (c.id === cat ? " on" : "");
       b.innerHTML = `${c.name}<small>${nf.format(n)}</small>`;
@@ -127,12 +168,20 @@ if (typeof document !== "undefined") (() => {
 
   function tile(it) {
     const b = document.createElement("button");
-    b.className = "iu-item";
+    const style = isStyle(it.folder);
+    b.className = "iu-item" + (style ? " style" : "");
     b.title = `${it.name}（${it.id}）`;
     b.dataset.key = `${it.folder}|${it.id}`;
     const ic = document.createElement("span");
     ic.className = "iu-ic";
     b.append(ic);
+    if (style) {
+      // 髮型、臉型：頭像下面寫名稱
+      const nm = document.createElement("span");
+      nm.className = "iu-st-name";
+      nm.textContent = it.name;
+      b.append(nm);
+    }
     if (iconOf(b.dataset.key)) fillIcon(ic, icons.get(b.dataset.key));
     else if (io) io.observe(b);
     b.addEventListener("click", () => openDetail(it));
@@ -168,11 +217,17 @@ if (typeof document !== "undefined") (() => {
     const all = r.items.map((it) => ({ ...it, cat: catOf(it) }));
     const needle = q.toLowerCase();
     const found = needle ? all.filter((it) => it.name.toLowerCase().includes(needle) || String(it.id).includes(needle)) : all;
-    if (cat && !found.some((it) => it.cat === cat)) cat = "";
-    renderCats(found);
+    const styleCat = (id) => !!CATS.find((x) => x.id === id)?.style;
+    // 選的分類沒有東西就回到「全部」；髮型、臉型例外（沒在搜尋時留著，說明為什麼是空的）
+    if (cat && !found.some((it) => it.cat === cat) && !(styleCat(cat) && !needle)) cat = "";
+    renderCats(found, !!needle);
     const list = cat ? found.filter((it) => it.cat === cat) : found;
-    if (!list.length) { grid.innerHTML = '<div class="g-empty">沒有符合的道具</div>'; return; }
+    if (!list.length) {
+      grid.innerHTML = `<div class="g-empty">${styleCat(cat) ? styleEmpty(r, cat) : "沒有符合的道具"}</div>`;
+      return;
+    }
     const frag = document.createDocumentFragment();
+    let note = styleNote(r); // 髮型、臉型的說明只寫一次（寫在第一個有東西的那一段）
     // 「全部」依分類分段
     for (const c of CATS.filter((x) => x.id && (!cat || x.id === cat))) {
       const part = list.filter((it) => it.cat === c.id);
@@ -183,12 +238,33 @@ if (typeof document !== "undefined") (() => {
         h.innerHTML = `<span class="${c.color}">${c.name}</span><small class="muted">${nf.format(part.length)}</small>`;
         frag.append(h);
       }
+      if (c.style && note) {
+        const p = document.createElement("p");
+        p.className = "muted iu-note";
+        p.textContent = note;
+        frag.append(p);
+        note = "";
+      }
       const wrap = document.createElement("div");
-      wrap.className = "iu-items";
+      wrap.className = "iu-items" + (c.style ? " style" : "");
       part.forEach((it) => wrap.append(tile(it)));
       frag.append(wrap);
     }
     grid.append(frag);
+  }
+
+  /** 這一筆的髮型、臉型不是和上一個版本比的時候（程式之前沒有記髮型臉型，第一次是和內建的 v282 比）的說明 */
+  function styleNote(r) {
+    const v = r.style_from;
+    if (!v || v >= r.from) return "";
+    const range = r.from > v + 1 ? `v${v + 1}～v${r.from}` : `v${r.from}`;
+    return `髮型、臉型是和 v${v} 比出來的，所以 ${range} 新增的也在這裡；下一次大改版起只會列當次新增的。`;
+  }
+  /** 髮型或臉型這個分類是空的時候的說明 */
+  function styleEmpty(r, id) {
+    const name = catName(id);
+    if (data && data.styles === false) return `讀不到遊戲的${name}資料，沒辦法比對（美容美髮可以正常使用的話，按右上角「重新檢查」再試一次）`;
+    return `${verText(r)} 沒有新增${name}`;
   }
 
   /* ---------- 道具說明 ---------- */
@@ -247,11 +323,15 @@ if (typeof document !== "undefined") (() => {
 
   async function openDetail(it) {
     const m = $("#iuModal");
+    const style = isStyle(it.folder);
     $("#iuDetName").textContent = it.name || `道具 ${it.id}`;
-    $("#iuDetMeta").textContent = `${catName(catOf(it))}・編號 ${it.id}`;
+    const g = style ? { M: "・男", F: "・女" }[styleGender(it.folder, it.id)] || "" : "";
+    $("#iuDetMeta").textContent = `${catName(catOf(it))}・編號 ${it.id}${g}`;
     setupFav(it);
     const ic = $("#iuDetIc");
     const key = `${it.folder}|${it.id}`;
+    // 髮型、臉型的頭像比道具圖示大，框也大一點
+    ic.classList.toggle("style", style);
     fillIcon(ic, icons.get(key) || null);
     // 大圖示：放大兩倍（像素圖用整數倍才清楚）
     const big = ic.querySelector("img");
@@ -259,6 +339,12 @@ if (typeof document !== "undefined") (() => {
     const desc = $("#iuDetDesc");
     desc.textContent = "讀取中…";
     m.hidden = false;
+    if (style) {
+      // 髮型、臉型沒有說明文字（遊戲裡的名稱前面還會帶顏色），直接告訴去哪裡試戴
+      const where = it.folder === HAIR ? "變更髮型" : "變更臉型";
+      desc.textContent = `同一個造型的不同顏色只列一筆。到「美容美髮」的「${where}」搜尋這個名稱就可以試戴。`;
+      return;
+    }
     try {
       const t = await invoke("item_text", { gameDir: gameDir(), folder: it.folder, id: it.id });
       if (t.name) $("#iuDetName").textContent = t.name;

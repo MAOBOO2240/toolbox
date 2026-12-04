@@ -104,7 +104,7 @@ const GiftCore = (() => {
 
   /**
    * 賣送禮試算
-   * s = { price, disc, pay, card, vip, fengPerE（1 億楓幣 = 幾楓點）, ratio（幾萬楓幣 = 1 台幣） }
+   * s = { price, disc, pay, card, vip, fengPer10E（10 億楓幣 = 幾楓點）, ratio（幾萬楓幣 = 1 台幣） }
    */
   function sell(s) {
     const d = discount(s.disc);
@@ -114,7 +114,7 @@ const GiftCore = (() => {
     const cost = price * pointCost(s.pay, s.card);
     const vipPts = price * (VIP[s.vip] || VIP.silver).gift;
     const feng = vipPts / VIP_PER;
-    const meso = s.fengPerE > 0 ? (feng * 1e8) / s.fengPerE : 0;
+    const meso = s.fengPer10E > 0 ? (feng * 1e9) / s.fengPer10E : 0;
     const rebate = s.ratio > 0 ? meso / (s.ratio * 1e4) : 0;
     const profit = receive - cost + rebate;
     return { receive, cost, vipPts, feng, meso, rebate, profit, margin: receive > 0 ? profit / receive : 0, breakEven: (cost - rebate) / price, disc: d };
@@ -135,7 +135,7 @@ const GiftCore = (() => {
     const cost = s.price * pointCost(s.pay, s.card);
     const vipPts = s.price * (VIP[s.vip] || VIP.silver).gift;
     const feng = vipPts / VIP_PER;
-    const meso = s.fengPerE > 0 ? (feng * 1e8) / s.fengPerE : 0;
+    const meso = s.fengPer10E > 0 ? (feng * 1e9) / s.fengPer10E : 0;
     const rebate = s.ratio > 0 ? meso / (s.ratio * 1e4) : 0;
     return { cost, vipPts, feng, meso, rebate, net: cost - rebate };
   }
@@ -160,10 +160,19 @@ if (typeof document !== "undefined") (() => {
   const KEY = "gift-v1";
   const defaults = () => ({
     page: "gift", mode: "buy", disc: "", price: "", pay: "direct", card: "92", vip: "silver",
-    fengPerE: 4, ratio: 2800, fxMode: "meso", fxAmount: "",
+    fengPer10E: 40, ratio: 2800, fxMode: "meso", fxAmount: "",
   });
   let st = (() => {
-    try { return { ...defaults(), ...(JSON.parse(localStorage.getItem(KEY)) || {}) }; } catch (_) { return defaults(); }
+    try {
+      const saved = JSON.parse(localStorage.getItem(KEY)) || {};
+      // 舊版存的是「1 億楓幣 = 幾楓點」：換成「10 億楓幣 = 幾楓點」（乘 10，算出來的結果不變）
+      if (saved.fengPerE !== undefined) {
+        const old = parseFloat(String(saved.fengPerE).replace(/[,\s]/g, ""));
+        if (saved.fengPer10E === undefined && isFinite(old) && old > 0) saved.fengPer10E = +(old * 10).toFixed(4);
+        delete saved.fengPerE;
+      }
+      return { ...defaults(), ...saved };
+    } catch (_) { return defaults(); }
   })();
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (_) {} };
 
@@ -210,7 +219,7 @@ if (typeof document !== "undefined") (() => {
     set("#fDisc", st.disc);
     set("#fPrice", st.price);
     set("#fCard", st.card);
-    set("#fFengPerE", st.fengPerE);
+    set("#fFengPer10E", st.fengPer10E);
     set("#fRatio", st.ratio);
     set("#fRatio2", st.ratio);
     set("#fFxAmount", st.fxAmount);
@@ -278,7 +287,7 @@ if (typeof document !== "undefined") (() => {
       $("#fBigLabel").textContent = "要付多少錢";
       if (!r) { $("#fBig").textContent = "—"; out.innerHTML = '<p class="f-empty">輸入折扣與道具原價就會算出來</p>'; return; }
       $("#fBig").textContent = nt(r.pay);
-      const cmp = G.compare({ price, disc: st.disc, pay: st.pay, card: st.card, vip: st.vip, fengPerE: num(st.fengPerE), ratio: num(st.ratio) });
+      const cmp = G.compare({ price, disc: st.disc, pay: st.pay, card: st.card, vip: st.vip, fengPer10E: num(st.fengPer10E), ratio: num(st.ratio) });
       const payName = { direct: "直購", reader: "讀卡機", card: "點數卡" }[st.pay];
       const vip = G.VIP[st.vip];
       const self = cmp.self;
@@ -303,7 +312,7 @@ if (typeof document !== "undefined") (() => {
       fillIcons(out);
       return;
     }
-    const r = G.sell({ price, disc: st.disc, pay: st.pay, card: st.card, vip: st.vip, fengPerE: num(st.fengPerE), ratio: num(st.ratio) });
+    const r = G.sell({ price, disc: st.disc, pay: st.pay, card: st.card, vip: st.vip, fengPer10E: num(st.fengPer10E), ratio: num(st.ratio) });
     $("#fBigLabel").textContent = "客戶要給多少錢";
     if (!r) { $("#fBig").textContent = "—"; out.innerHTML = '<p class="f-empty">輸入折扣與道具原價就會算出來</p>'; return; }
     $("#fBig").textContent = nt(r.receive);
@@ -387,7 +396,7 @@ if (typeof document !== "undefined") (() => {
   bindInput("#fDisc", "disc");
   bindInput("#fPrice", "price");
   bindInput("#fCard", "card");
-  bindInput("#fFengPerE", "fengPerE");
+  bindInput("#fFengPer10E", "fengPer10E");
   bindInput("#fRatio", "ratio");
   bindInput("#fRatio2", "ratio");
   bindInput("#fFxAmount", "fxAmount");
@@ -417,7 +426,7 @@ if (typeof document !== "undefined") (() => {
   }
   wheel("#fDisc", "disc", 1, "disc");
   wheel("#fCard", "card", 1, "disc");
-  wheel("#fFengPerE", "fengPerE", 1);
+  wheel("#fFengPer10E", "fengPer10E", 1);
   wheel("#fRatio", "ratio", 50);
   wheel("#fRatio2", "ratio", 50);
 

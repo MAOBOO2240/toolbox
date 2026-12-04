@@ -31,7 +31,19 @@ static HOOKED: AtomicBool = AtomicBool::new(false);
 
 enum Raw {
     Key { vk: u32, down: bool },
+    /// 滑鼠側鍵、中鍵按下
     Mouse(&'static str),
+    /// 滑鼠側鍵、中鍵放開（計時器的「按住重新計時」要知道還有沒有按著）
+    MouseUp(&'static str),
+}
+
+/// 滑鼠按鍵名稱 → 虛擬鍵碼（向系統確認是不是還按著用）
+fn mouse_vk(name: &str) -> u32 {
+    match name {
+        "Mouse4" => 0x05,
+        "Mouse5" => 0x06,
+        _ => 0x04,
+    }
 }
 
 static RAW_TX: OnceLock<Sender<Raw>> = OnceLock::new();
@@ -68,6 +80,8 @@ pub fn refresh() {
         return;
     }
     HOOKED.store(want, Ordering::SeqCst);
+    // 裝上或拆掉的前後，之前記的「按住的鍵」都不算（沒在聽的期間收不到放開）
+    crate::timers::clear_held();
     if want {
         platform::install_hooks();
     } else {
@@ -222,16 +236,22 @@ fn worker(rx: Receiver<Raw>) {
                     } else {
                         pressed.insert(vk, now);
                     }
-                    on_press(vk, mods_of(&pressed, vk));
+                    let mods = mods_of(&pressed, vk);
+                    // 先記「按住了」，再當作按一下（按住重新計時用）
+                    crate::timers::on_hold(&key_name(vk), mods, vk, true);
+                    on_press(vk, mods);
                 } else {
                     pressed.remove(&vk);
+                    crate::timers::on_hold(&key_name(vk), 0, vk, false);
                 }
             }
             Raw::Mouse(name) => {
                 let mods = mods_of(&pressed, 0);
                 set_last(combo(mods, name));
+                crate::timers::on_hold(name, mods, mouse_vk(name), true);
                 crate::timers::on_input(name, mods);
             }
+            Raw::MouseUp(name) => crate::timers::on_hold(name, 0, mouse_vk(name), false),
         }
     }
 }
@@ -258,7 +278,7 @@ mod platform {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, DispatchMessageW, GetMessageW, SetWindowsHookExW, TranslateMessage,
         KBDLLHOOKSTRUCT, MSG, MSLLHOOKSTRUCT, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP,
-        WM_MBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN,
+        WM_MBUTTONDOWN, WM_MBUTTONUP, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_XBUTTONDOWN, WM_XBUTTONUP,
     };
 
     fn send(raw: Raw) {
@@ -282,12 +302,14 @@ mod platform {
     unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code >= 0 {
             match wparam as u32 {
-                WM_XBUTTONDOWN => {
+                WM_XBUTTONDOWN | WM_XBUTTONUP => {
                     let ms = &*(lparam as *const MSLLHOOKSTRUCT);
                     let button = (ms.mouseData >> 16) & 0xFFFF;
-                    send(Raw::Mouse(if button == 1 { "Mouse4" } else { "Mouse5" }));
+                    let name = if button == 1 { "Mouse4" } else { "Mouse5" };
+                    send(if wparam as u32 == WM_XBUTTONDOWN { Raw::Mouse(name) } else { Raw::MouseUp(name) });
                 }
                 WM_MBUTTONDOWN => send(Raw::Mouse("MouseMid")),
+                WM_MBUTTONUP => send(Raw::MouseUp("MouseMid")),
                 _ => {}
             }
         }

@@ -25,6 +25,7 @@
     key: "指派按鍵：時間到後進入超時並向上計時，按下指派按鍵才重新計時。",
   };
   const COMP_TIP = "超逾回補：超時期間按下指派按鍵，會以「原本時間 − 超時時間」重新計時；超時超過原本時間則用完整時間。";
+  const HOLD_TIP = "按住重新計時：打開後，按住指派按鍵的期間會一直重新計時，放開才開始倒數；有設定 CD 時，按住期間每次 CD 結束就重新計時一次。關閉時按住只算按一下。";
   const KEY_LABEL = {
     Left: "←", Right: "→", Up: "↑", Down: "↓",
     Mouse4: "滑鼠側鍵(後)", Mouse5: "滑鼠側鍵(前)", MouseMid: "滑鼠中鍵",
@@ -117,7 +118,8 @@
         <div class="field r-repeat"><span class="lbl">次數</span>
           <div class="inline"><input type="number" class="num-in f-repeat" min="0" max="9999" /><span>次</span><small class="muted">0 = 無限重複</small></div></div>
         <div class="field r-keys"><span class="lbl">指派按鍵</span><div class="keys f-keys"></div></div>
-        <div class="field r-comp"><span class="lbl" data-tip="${COMP_TIP}">超逾回補 <i class="info">i</i></span>${sw("f-comp")}</div>
+        <div class="field r-comp"><span class="lbl" data-tip="${COMP_TIP}">超逾回補</span><span class="sw-tip">${sw("f-comp")}<i class="info" data-tip="${COMP_TIP}">i</i></span></div>
+        <div class="field r-hold"><span class="lbl" data-tip="${HOLD_TIP}">按住重新計時</span><span class="sw-tip">${sw("f-hold")}<i class="info" data-tip="${HOLD_TIP}">i</i></span></div>
       </div>`;
   }
 
@@ -131,10 +133,12 @@
     if (focused !== q(".f-repeat")) q(".f-repeat").value = t.repeat;
     q(".f-enabled").checked = t.enabled;
     q(".f-comp").checked = t.overflow_comp;
+    q(".f-hold").checked = !!t.hold_restart;
     el.querySelectorAll(".f-mode button").forEach((b) => b.classList.toggle("on", b.dataset.v === t.mode));
     q(".r-repeat").hidden = t.mode !== "count";
     q(".r-keys").hidden = t.mode !== "key"; // 只有「指派按鍵」模式才使用按鍵
     q(".r-comp").hidden = t.mode !== "key";
+    q(".r-hold").hidden = t.mode !== "key"; // 按住的是指派按鍵，所以也只有這個模式用得到
     el.classList.toggle("disabled", !t.enabled);
     el.classList.toggle("editing", editing === t.id);
     renderKeys(el, t);
@@ -357,6 +361,7 @@
     q(".f-repeat").addEventListener("input", (e) => { t.repeat = Math.max(0, parseInt(e.target.value) || 0); saveTimer(t); });
     el.querySelectorAll(".f-mode button").forEach((b) => b.addEventListener("click", () => setNow(() => (t.mode = b.dataset.v))));
     q(".f-comp").addEventListener("change", (e) => setNow(() => (t.overflow_comp = e.target.checked)));
+    q(".f-hold").addEventListener("change", (e) => setNow(() => (t.hold_restart = e.target.checked)));
     q(".f-del")?.addEventListener("click", () => run(async () => {
       if (!(await confirmBox(`確定要刪除「${t.name}」嗎？`))) return;
       await tapi.del(t.id);
@@ -535,7 +540,7 @@
 
   /* ---------- 瀏覽器預覽用的模擬後端 ---------- */
   function mockApi() {
-    const base = { cooldown_ms: 0, mode: "key", repeat: 0, keys: [], overflow_comp: false, enabled: true };
+    const base = { cooldown_ms: 0, mode: "key", repeat: 0, keys: [], overflow_comp: false, hold_restart: false, enabled: true };
     const f = {
       game_only: true, master_on: true, next_id: 4,
       prefs: { notify: "short", sound: "beep1", sound_file: "", volume: 100, overlay: { show: false, locked: false, bg: 0.35, x: 120, y: 160, w: 340, h: 180 } },
