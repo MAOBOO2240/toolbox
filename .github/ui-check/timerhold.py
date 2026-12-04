@@ -792,6 +792,10 @@ def main_page_check():
     check("官網獎池：沒有哪個工具卡在「機率加總差太多，沒有自動套用」", all(not x[6] for x in d["rec"]), str([(x[0], x[6]) for x in d["rec"]]))
     g = d["gift"]
     check("送禮買賣：欄位是「10 億楓幣 = 40 楓點」（舊的 1 億欄位不在了）", g[0] and not g[1] and g[2] == "40" and "10 億楓幣" in g[3], str(g))
+    # 更新道具的髮型、臉型頭像要配左下角那隻角色：這台測試機沒有綁定角色、也沒有遊戲，只看那幾個函式在真的程式裡叫得動、沒有角色時回傳空的
+    lk = js("(async () => JSON.stringify({ fns: [typeof window.SideDoll.look, typeof window.Beauty.headLook, typeof window.Beauty.charHeadLook], look: await window.SideDoll.look(), head: window.Beauty.headLook() }))()")
+    log("  左下角角色的造型", lk)
+    check("更新道具的頭像：查左下角角色造型的函式都在，沒有綁定角色時是空的", bool(lk) and lk["fns"] == ["function"] * 3 and lk["look"] is None and lk["head"] is None, str(lk))
 
 
 try:
