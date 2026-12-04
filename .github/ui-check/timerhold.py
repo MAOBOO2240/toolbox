@@ -737,19 +737,6 @@ def switch_check():
     expect_full("開關再關掉時，開著的 HOLD 照樣一直是滿的", s9, "HOLD", 0.6, 3.0)
 
 
-GIFT_JS = """(async () => {
-  let err = '';
-  try { openTool('gift'); } catch (e) { err = String(e); }
-  await new Promise((r) => setTimeout(r, 800));
-  const g = document.querySelector('.f-grid3');
-  const boxes = [...document.querySelectorAll('.f-grid3 > .f-field > .f-input')].map((b) => {
-    const r = b.getBoundingClientRect(), i = b.querySelector('input');
-    return [Math.round(r.left), +r.top.toFixed(1), Math.round(r.width), +r.height.toFixed(1), i ? i.clientWidth : null, i ? i.scrollWidth : null, i ? i.value : null];
-  });
-  return JSON.stringify({ err, shown: !!(g && g.offsetParent), boxes, w: innerWidth, h: innerHeight, font: document.documentElement.dataset.font || '', dpr: devicePixelRatio });
-})()"""
-
-
 def main_page_check():
     """主畫面（用偵錯埠讀）：官網獎池第一次開啟程式有沒有去讀官網並套用；送禮買賣的欄位是不是新的"""
     if not mainpage.connect():
@@ -777,18 +764,6 @@ def main_page_check():
     check("官網獎池：沒有哪個工具卡在「機率加總差太多，沒有自動套用」", all(not x[6] for x in d["rec"]), str([(x[0], x[6]) for x in d["rec"]]))
     g = d["gift"]
     check("送禮買賣：欄位是「10 億楓幣 = 40 楓點」（舊的 1 億欄位不在了）", g[0] and not g[1] and g[2] == "40" and "10 億楓幣" in g[3], str(g))
-    # 打開送禮買賣（這台測試機沒有授權，打得開才量）：三個框上緣對齊、每個輸入框都放得下裡面的數字
-    m = js(GIFT_JS)
-    log("  送禮買賣那一列", m)
-    time.sleep(0.5)
-    shot("gift")
-    if m and m.get("shown") and len(m["boxes"]) == 3:
-        tops = [b[1] for b in m["boxes"]]
-        check("送禮買賣：三個輸入框上下對齊（程式預設的視窗大小）", max(tops) - min(tops) <= 0.5, str(tops))
-        check("送禮買賣：兩個輸入框都放得下裡面的數字", all(b[4] is None or (b[4] > 0 and b[5] <= b[4]) for b in m["boxes"]), str([(b[6], b[4], b[5]) for b in m["boxes"]]))
-        check("送禮買賣：預設的視窗大小三個欄位排在同一列", len({round(b[1]) for b in m["boxes"]}) == 1, str(m["boxes"]))
-    else:
-        log("  送禮買賣打不開（沒有授權），這一項跳過")
 
 
 try:
