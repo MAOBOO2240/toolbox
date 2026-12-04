@@ -262,9 +262,18 @@ other_proc = subprocess.Popen([sys.executable, "-c",
 other = wait_for(lambda: next((h for h in top_windows() if title(h) == "Other window" and user32.IsWindowVisible(h)), 0), 15)
 log("other hwnd", other, wrect(other) if other else None)
 
-# 讀浮動視窗內容用：打開瀏覽器元件的偵錯埠（只有這台測試機上這次執行）
+# 讀浮動視窗、主畫面的內容用：打開瀏覽器元件的偵錯埠（只在這台測試機上、這次執行；程式本身不會做這件事）。
+# 環境變數對程式的主畫面沒有用，要用這台測試機的登錄檔原則才行（和 run.py 的 extprobe 一樣）
 os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--remote-debugging-port=0 --remote-allow-origins=*"
 os.environ["MAOBOO_DEBUG"] = "1"
+r_ = subprocess.run(["reg", "add", r"HKLM\Software\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments", "/v", os.path.basename(EXE), "/t", "REG_SZ",
+                     "/d", "--remote-debugging-port=0 --remote-allow-origins=*", "/f"], capture_output=True, text=True)
+log("測試機的登錄檔（偵錯埠）", r_.returncode, (r_.stdout + r_.stderr).strip()[:120])
+try:
+    import hashlib
+    log("受測的程式", EXE, os.path.getsize(EXE), "sha256", hashlib.sha256(open(EXE, "rb").read()).hexdigest())
+except Exception as e:
+    log("讀不到受測的程式", e)
 APP_ERR = open(os.path.join(OUT, "app_stderr.txt"), "w", encoding="utf-8", errors="replace")
 app_proc = subprocess.Popen([EXE], stdout=APP_ERR, stderr=APP_ERR)
 main = wait_for(lambda: next((h for h in app_windows() if title(h) == "工具箱" and user32.IsWindowVisible(h)), 0), 60)
@@ -295,6 +304,8 @@ class OverlayReader:
         self.n = 0
         self.mode = None
         self.auto = None
+        self.seen = set()
+        self.glitches = 0
 
     def cdp_ports(self):
         res = []
@@ -384,8 +395,7 @@ class OverlayReader:
                 rows.append([texts[i - 1], t])
         return rows
 
-    def read(self):
-        """回傳 {計時器名稱: 剩餘秒數}；讀不到回傳 None"""
+    def read_once(self):
         try:
             rows = self.read_cdp() if self.mode == "cdp" else self.read_uia()
         except Exception as e:
@@ -397,6 +407,20 @@ class OverlayReader:
         for name, t in rows:
             if TIME_RE.match(t or ""):
                 out[name] = secs(t)
+        return out
+
+    def read(self):
+        """回傳 {計時器名稱: 剩餘秒數}；讀不到回傳 None。
+        計時器開始跑之後就一直在浮動視窗上（這個檢查裡不會停）：少讀到一支是剛好讀在畫面更新數字的那一瞬間，馬上再讀一次"""
+        out = self.read_once()
+        for _ in range(3):
+            if out is not None and all(k in out for k in self.seen):
+                break
+            self.glitches += 1
+            time.sleep(0.03)
+            out = self.read_once()
+        if out:
+            self.seen.update(out.keys())
         return out
 
 
@@ -602,6 +626,7 @@ def run():
     check("每一支的剩餘時間都對得上最後一次重新計時的時刻", all(b.get(k) is not None and abs(b[k] - v) <= TOL + 0.3 for k, v in exp.items()),
           " ".join(f"{k}={b.get(k)}（應該 {v:.1f}）" for k, v in exp.items()))
     shot("end")
+    log("讀浮動視窗時重讀的次數", ov.glitches)
     check("程式沒有當掉", app_proc.poll() is None, f"exit={app_proc.poll()}")
 
 
