@@ -639,42 +639,123 @@ MAIN_JS = """JSON.stringify({
 })"""
 
 
-def main_page_check():
-    """主畫面（用偵錯埠讀）：官網獎池第一次開啟程式有沒有去讀官網並套用；送禮買賣的欄位是不是新的"""
-    if ov.mode != "cdp":
-        log("沒有偵錯埠，主畫面的檢查跳過")
-        return
-    ws = None
-    for f, port in ov.cdp_ports():
-        try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=5) as r:
-                targets = json.loads(r.read().decode("utf-8", "replace"))
-        except Exception:
-            continue
-        log("  偵錯埠", port, [(t.get("type"), t.get("url")) for t in targets])
-        for t in targets:
-            u = t.get("url", "")
-            if t.get("type") == "page" and "tauri.localhost" in u and not any(x in u for x in ("overlay.html", "notify.html", "web-")) and t.get("webSocketDebuggerUrl"):
-                ws = websocket.create_connection(t["webSocketDebuggerUrl"], timeout=10, suppress_origin=True)
-                break
-        if ws:
-            break
-    if not ws:
-        check("主畫面的偵錯連線接得上", False)
-        return
+class MainPage:
+    """主畫面（用偵錯埠接）：在主畫面裡執行一小段程式，拿回結果"""
 
-    def js(expr):
-        ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": expr, "returnByValue": True}}))
-        end = time.time() + 10
+    def __init__(self):
+        self.ws = None
+        self.n = 0
+
+    def connect(self):
+        if self.ws:
+            return True
+        if ov.mode != "cdp":
+            return False
+        for f, port in ov.cdp_ports():
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=5) as r:
+                    targets = json.loads(r.read().decode("utf-8", "replace"))
+            except Exception:
+                continue
+            log("  偵錯埠", port, [(t.get("type"), t.get("url")) for t in targets])
+            for t in targets:
+                u = t.get("url", "")
+                if t.get("type") == "page" and "tauri.localhost" in u and not any(x in u for x in ("overlay.html", "notify.html", "web-")) and t.get("webSocketDebuggerUrl"):
+                    self.ws = websocket.create_connection(t["webSocketDebuggerUrl"], timeout=15, suppress_origin=True)
+                    return True
+        return False
+
+    def js(self, expr, wait=15):
+        """expr 的結果要是 JSON 字串（可以是 Promise）"""
+        self.n += 1
+        self.ws.send(json.dumps({"id": self.n, "method": "Runtime.evaluate", "params": {"expression": expr, "returnByValue": True, "awaitPromise": True}}))
+        end = time.time() + wait
         while time.time() < end:
-            m = json.loads(ws.recv())
-            if m.get("id") == 1:
+            m = json.loads(self.ws.recv())
+            if m.get("id") == self.n:
                 res = m.get("result", {}).get("result", {})
                 if "value" not in res:
                     log("  （主畫面回傳）", json.dumps(m, ensure_ascii=False)[:600])
                     return None
                 return json.loads(res["value"])
         return None
+
+
+mainpage = MainPage()
+TIMERS_JS = "(async () => JSON.stringify((await window.__TAURI__.core.invoke('get_timers')).timers.map((t) => [t.name, t.hold_restart, t.mode, t.keys, t.cooldown_ms])))()"
+SET_HOLD_JS = """(async () => {
+  const f = await window.__TAURI__.core.invoke('get_timers');
+  const t = f.timers.find((x) => x.name === '%s');
+  await window.__TAURI__.core.invoke('update_timer', { timer: { ...t, hold_restart: %s } });
+  return JSON.stringify('ok');
+})()"""
+
+
+def switch_check():
+    """開關本身：用畫面上切換開關時走的同一個指令把 TAP 的「按住重新計時」打開，不用重開程式馬上生效，而且有存檔"""
+    if not mainpage.connect():
+        log("沒有偵錯埠，開關的檢查跳過")
+        return
+    cur = mainpage.js(TIMERS_JS)
+    log("  程式裡的計時器", cur)
+    want = {"HOLD": True, "TAP": False, "HOLDCD": True, "HOLD2": True, "COMBO": True, "MOUSE": True}
+    check("程式讀進來的「按住重新計時」開關和存檔的一樣（只有 TAP 是關的）", bool(cur) and {x[0]: x[1] for x in cur} == want, str(cur and {x[0]: x[1] for x in cur}))
+    r = mainpage.js(SET_HOLD_JS % ("TAP", "true"))
+    check("把 TAP 的開關打開（update_timer 指令）", r == "ok", str(r))
+    focus(game)
+    time.sleep(0.5)
+    rep = Repeater(F13)
+    t0 = time.time()
+    kdown(F13)
+    rep.start()
+    s8 = sample(3.4, t0)
+    rep.end()
+    kup(F13)
+    up = time.time() - t0
+    s8 += sample(3.4, t0)
+    log("  TAP   ", fmt(s8, "TAP"))
+    expect_full("開關打開之後馬上生效：按住 F13 時 TAP 也一直是滿的", s8, "TAP", 0.6, up - 0.3)
+    expect_from("開關打開之後：TAP 放開才開始倒數", s8, "TAP", up, up + 0.6)
+    time.sleep(1.5)  # 設定改過之後不到 1 秒會存檔
+    try:
+        saved = {t["name"]: t.get("hold_restart") for t in json.load(open(os.path.join(data_dir, "timers.json"), encoding="utf-8"))["timers"]}
+    except Exception as e:
+        saved = repr(e)
+    check("開關有存進 timers.json（TAP 變成開的，其他不變）", saved == {**want, "TAP": True}, str(saved))
+    # 再關掉：按住又只算按一下
+    r = mainpage.js(SET_HOLD_JS % ("TAP", "false"))
+    time.sleep(0.3)
+    rep = Repeater(F13)
+    t0 = time.time()
+    kdown(F13)
+    rep.start()
+    s9 = sample(3.4, t0)
+    rep.end()
+    kup(F13)
+    log("  TAP   ", fmt(s9, "TAP"))
+    expect_from("開關再關掉：按住 F13 時 TAP 又只算按一下（從按下那一刻倒數）", s9, "TAP", 0.0, 0.6)
+    expect_full("開關再關掉時，開著的 HOLD 照樣一直是滿的", s9, "HOLD", 0.6, 3.0)
+
+
+GIFT_JS = """(async () => {
+  let err = '';
+  try { openTool('gift'); } catch (e) { err = String(e); }
+  await new Promise((r) => setTimeout(r, 800));
+  const g = document.querySelector('.f-grid3');
+  const boxes = [...document.querySelectorAll('.f-grid3 > .f-field > .f-input')].map((b) => {
+    const r = b.getBoundingClientRect(), i = b.querySelector('input');
+    return [Math.round(r.left), +r.top.toFixed(1), Math.round(r.width), +r.height.toFixed(1), i ? i.clientWidth : null, i ? i.scrollWidth : null, i ? i.value : null];
+  });
+  return JSON.stringify({ err, shown: !!(g && g.offsetParent), boxes, w: innerWidth, h: innerHeight, font: document.documentElement.dataset.font || '', dpr: devicePixelRatio });
+})()"""
+
+
+def main_page_check():
+    """主畫面（用偵錯埠讀）：官網獎池第一次開啟程式有沒有去讀官網並套用；送禮買賣的欄位是不是新的"""
+    if not mainpage.connect():
+        log("沒有偵錯埠，主畫面的檢查跳過")
+        return
+    js = mainpage.js
 
     # 開程式 5 秒後開始讀官網，四個工具一個一個讀；最多再等 60 秒
     d = None
@@ -696,7 +777,18 @@ def main_page_check():
     check("官網獎池：沒有哪個工具卡在「機率加總差太多，沒有自動套用」", all(not x[6] for x in d["rec"]), str([(x[0], x[6]) for x in d["rec"]]))
     g = d["gift"]
     check("送禮買賣：欄位是「10 億楓幣 = 40 楓點」（舊的 1 億欄位不在了）", g[0] and not g[1] and g[2] == "40" and "10 億楓幣" in g[3], str(g))
-    ws.close()
+    # 打開送禮買賣（這台測試機沒有授權，打得開才量）：三個框上緣對齊、每個輸入框都放得下裡面的數字
+    m = js(GIFT_JS)
+    log("  送禮買賣那一列", m)
+    time.sleep(0.5)
+    shot("gift")
+    if m and m.get("shown") and len(m["boxes"]) == 3:
+        tops = [b[1] for b in m["boxes"]]
+        check("送禮買賣：三個輸入框上下對齊（程式預設的視窗大小）", max(tops) - min(tops) <= 0.5, str(tops))
+        check("送禮買賣：兩個輸入框都放得下裡面的數字", all(b[4] is None or (b[4] > 0 and b[5] <= b[4]) for b in m["boxes"]), str([(b[6], b[4], b[5]) for b in m["boxes"]]))
+        check("送禮買賣：預設的視窗大小三個欄位排在同一列", len({round(b[1]) for b in m["boxes"]}) == 1, str(m["boxes"]))
+    else:
+        log("  送禮買賣打不開（沒有授權），這一項跳過")
 
 
 try:
@@ -705,6 +797,11 @@ except Exception:
     log(traceback.format_exc())
     check("檢查過程沒有出錯", False, traceback.format_exc().strip().splitlines()[-1])
     shot("error")
+try:
+    switch_check()
+except Exception:
+    log(traceback.format_exc())
+    check("開關的檢查沒有出錯", False, traceback.format_exc().strip().splitlines()[-1])
 try:
     main_page_check()
 except Exception:
