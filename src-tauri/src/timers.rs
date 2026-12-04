@@ -278,9 +278,21 @@ struct Held {
     mods: u8,
     /// 虛擬鍵碼：用來向系統確認是不是真的還按著
     vk: u32,
-    /// 系統回報過「按著」（之後系統說沒按著，就算放開了）
+    /// 系統回報過「按著」
     seen: bool,
+    /// 系統回報過按著之後，從什麼時候開始一直說沒按著
+    up_since: Option<Instant>,
+    /// 什麼時候按下的
+    since: Instant,
 }
+
+/// 按下之後過了這麼久還按著，才算「按住」。一般很快按一下（通常不到 0.2 秒）就和沒開這個開關時完全一樣：
+/// 不會因為剛好碰到每 0.1 秒一次的檢查而多重新計時一次（開著超逾回補時，扣掉的超時時間也不會被蓋掉）
+const HOLD_MIN: Duration = Duration::from_millis(300);
+/// 放開的事件漏掉時的保險：系統回報過按著、之後連續這麼久都說沒按著，才當作放開了。
+/// 平常放開是全域監聽一收到就算；這裡只處理收不到的情況，所以寧可慢一點，也不要把還按著的鍵誤判成放開
+#[cfg(any(windows, test))]
+const RELEASE_AFTER: Duration = Duration::from_millis(1000);
 
 /// 目前按住的鍵：全域監聽收到「按下」加進來、「放開」拿掉
 static HELD: Mutex<Vec<Held>> = Mutex::new(Vec::new());
@@ -290,7 +302,7 @@ pub fn on_hold(key: &str, mods: u8, vk: u32, down: bool) {
     let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner());
     h.retain(|x| x.key != key);
     if down {
-        h.push(Held { key: key.to_string(), mods, vk, seen: false });
+        h.push(Held { key: key.to_string(), mods, vk, seen: false, up_since: None, since: Instant::now() });
     }
 }
 
@@ -308,22 +320,34 @@ fn key_down(vk: u32) -> bool {
     down(vk) || (vk == 0x5B && down(0x5C))
 }
 
-/// 現在還按著的鍵：（鍵名, 按下當時的修飾鍵）。
-/// 放開的事件可能漏掉（例如按著的時候跳出系統的權限視窗、鎖定畫面），所以每次都向系統確認：
-/// 系統回報過按著、現在說沒按著，就當作放開了；系統從頭到尾都沒回報按著（查不到）的，照監聽收到的為準
-fn held_keys() -> Vec<(String, u8)> {
+/// 向系統確認之後，這個鍵還算不算按著。down：系統現在回報它是不是按著。
+/// 系統回報過按著、之後連續 RELEASE_AFTER 都說沒按著，才當作放開了；
+/// 系統從頭到尾都沒回報過按著（在這個環境查不到）的，照全域監聽收到的為準
+#[cfg(any(windows, test))]
+fn still_held(x: &mut Held, down: bool, now: Instant) -> bool {
+    if down {
+        x.seen = true;
+        x.up_since = None;
+        return true;
+    }
+    if !x.seen {
+        return true;
+    }
+    let t = *x.up_since.get_or_insert(now);
+    now.saturating_duration_since(t) < RELEASE_AFTER
+}
+
+/// 現在按住的鍵（按下超過 HOLD_MIN 還沒放開的）：（鍵名, 按下當時的修飾鍵）。
+/// 放開的事件可能漏掉（例如按著的時候跳出系統的權限視窗、鎖定畫面），所以每次都向系統確認一次
+fn held_keys(now: Instant) -> Vec<(String, u8)> {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner());
     #[cfg(windows)]
     h.retain_mut(|x| {
-        if key_down(x.vk) {
-            x.seen = true;
-            true
-        } else {
-            !x.seen
-        }
+        let down = key_down(x.vk);
+        still_held(x, down, now)
     });
-    h.iter().map(|x| (x.key.clone(), x.mods)).collect()
+    h.iter().filter(|x| now.saturating_duration_since(x.since) >= HOLD_MIN).map(|x| (x.key.clone(), x.mods)).collect()
 }
 
 /// 全域按鍵 / 滑鼠事件
@@ -774,7 +798,7 @@ pub fn init(app: &AppHandle, path: PathBuf) {
             let game_only = GAME_ONLY.load(Ordering::SeqCst);
 
             // 按住重新計時用：現在還按著的鍵。和按鍵觸發一樣，在本程式視窗裡、或只在新楓之谷時不是遊戲在前景，就不算
-            let held = if !info.is_self && (!game_only || info.is_game) { held_keys() } else { Vec::new() };
+            let held = if !info.is_self && (!game_only || info.is_game) { held_keys(now) } else { Vec::new() };
 
             // 鎖內只做計算；視窗操作與音效都在解鎖後進行，避免與主執行緒互相等待
             let (names, snaps, prefs, master, want, to_save, any_running, any_enabled) = {
@@ -1221,19 +1245,52 @@ mod tests {
     fn held_keys_follow_press_and_release() {
         // 這個測試獨佔 HELD（其他測試不會動它）
         clear_held();
+        let t = Instant::now();
         on_hold("S", 0, 0x53, true);
         on_hold("Mouse4", input::CTRL, 0x05, true);
-        // 測試機上沒有人真的按著：系統沒回報過「按著」的，照監聽收到的為準，還是算按住
-        let mut h = held_keys();
+        // 剛按下（不到 0.3 秒）還不算按住：很快按一下不會被當成按住
+        assert!(held_keys(t + Duration::from_millis(100)).is_empty());
+        assert!(held_keys(t + Duration::from_millis(250)).is_empty());
+        // 過了 0.3 秒還沒放開才算。測試機上沒有人真的按著：系統沒回報過「按著」的，照監聽收到的為準，還是算按住
+        let later = t + Duration::from_secs(10);
+        let mut h = held_keys(later);
         h.sort();
         assert_eq!(h, vec![("Mouse4".to_string(), input::CTRL), ("S".to_string(), 0)]);
-        // 同一個鍵再按一次不會重複
+        // 同一個鍵再按一次不會重複（從這一次按下重新算）
         on_hold("S", input::SHIFT, 0x53, true);
-        assert_eq!(held_keys().len(), 2);
+        assert_eq!(held_keys(later).len(), 2);
         on_hold("S", 0, 0x53, false);
-        assert_eq!(held_keys(), vec![("Mouse4".to_string(), input::CTRL)]);
+        assert_eq!(held_keys(later), vec![("Mouse4".to_string(), input::CTRL)]);
         clear_held();
-        assert!(held_keys().is_empty());
+        assert!(held_keys(later).is_empty());
+    }
+
+    #[test]
+    fn missed_release_is_detected_slowly() {
+        let t = Instant::now();
+        let at = |ms: u64| t + Duration::from_millis(ms);
+        let held = || Held { key: "S".into(), mods: 0, vk: 0x53, seen: false, up_since: None, since: t };
+        // 系統從頭到尾都沒回報過按著（查不到）：一直照監聽收到的為準，不會自己當作放開
+        let mut x = held();
+        for ms in (0..=60_000).step_by(100) {
+            assert!(still_held(&mut x, false, at(ms)));
+        }
+        // 系統回報過按著，之後說沒按著：連續 1 秒都沒按著才當作放開（放開的事件漏掉時）
+        let mut x = held();
+        assert!(still_held(&mut x, true, at(0)));
+        assert!(still_held(&mut x, true, at(5_000)));
+        assert!(still_held(&mut x, false, at(5_100)));
+        assert!(still_held(&mut x, false, at(6_000)));
+        assert!(!still_held(&mut x, false, at(6_100)));
+        // 中間偶爾一兩次說沒按著、馬上又說按著：不算放開，重新算起
+        let mut x = held();
+        assert!(still_held(&mut x, true, at(0)));
+        assert!(still_held(&mut x, false, at(100)));
+        assert!(still_held(&mut x, false, at(900)));
+        assert!(still_held(&mut x, true, at(1_000)));
+        assert!(still_held(&mut x, false, at(1_100)));
+        assert!(still_held(&mut x, false, at(2_000)));
+        assert!(!still_held(&mut x, false, at(2_100)));
     }
 
     #[test]
