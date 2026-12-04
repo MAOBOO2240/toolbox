@@ -1,0 +1,114 @@
+{
+  "game_only": true,
+  "master_on": true,
+  "prefs": {
+    "notify": "short",
+    "sound": "beep1",
+    "sound_file": "",
+    "volume": 0,
+    "overlay": {
+      "show": true,
+      "locked": true,
+      "bg": 0.8,
+      "x": 40,
+      "y": 60,
+      "w": 430,
+      "h": 330,
+      "saved_show": null,
+      "saved_locked": null
+    }
+  },
+  "next_id": 10,
+  "timers": [
+    {
+      "id": "t1",
+      "name": "HOLD",
+      "builtin": false,
+      "duration_ms": 600000,
+      "cooldown_ms": 0,
+      "mode": "key",
+      "repeat": 0,
+      "keys": [
+        "F13"
+      ],
+      "overflow_comp": false,
+      "hold_restart": true,
+      "enabled": true
+    },
+    {
+      "id": "t2",
+      "name": "TAP",
+      "builtin": false,
+      "duration_ms": 600000,
+      "cooldown_ms": 0,
+      "mode": "key",
+      "repeat": 0,
+      "keys": [
+        "F13"
+      ],
+      "overflow_comp": false,
+      "hold_restart": false,
+      "enabled": true
+    },
+    {
+      "id": "t3",
+      "name": "HOLDCD",
+      "builtin": false,
+      "duration_ms": 600000,
+      "cooldown_ms": 8000,
+      "mode": "key",
+      "repeat": 0,
+      "keys": [
+        "F13"
+      ],
+      "overflow_comp": false,
+      "hold_restart": true,
+      "enabled": true
+    },
+    {
+      "id": "t4",
+      "name": "HOLD2",
+      "builtin": false,
+      "duration_ms": 600000,
+      "cooldown_ms": 0,
+      "mode": "key",
+      "repeat": 0,
+      "keys": [
+        "F14"
+      ],
+      "overflow_comp": false,
+      "hold_restart": true,
+      "enabled": true
+    },
+    {
+      "id": "t5",
+      "name": "COMBO",
+      "builtin": false,
+      "duration_ms": 600000,
+      "cooldown_ms": 0,
+      "mode": "key",
+      "repeat": 0,
+      "keys": [
+        "Ctrl+F15"
+      ],
+      "overflow_comp": false,
+      "hold_restart": true,
+      "enabled": true
+    },
+    {
+      "id": "t6",
+      "name": "MOUSE",
+      "builtin": false,
+      "duration_ms": 600000,
+      "cooldown_ms": 0,
+      "mode": "key",
+      "repeat": 0,
+      "keys": [
+        "Mouse4"
+      ],
+      "overflow_comp": false,
+      "hold_restart": true,
+      "enabled": true
+    }
+  ]
+}
