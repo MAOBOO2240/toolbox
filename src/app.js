@@ -1246,7 +1246,32 @@ const SideDoll = (() => {
     img.hidden = false;
     empty.setAttribute("hidden", "");
   }
+  /* ---------- 這隻角色的膚色、髮型、臉型：其他工具畫頭像時套用（更新道具的髮型、臉型） ---------- */
+  let boundLook = null; // { name, p, failed }：綁定角色的造型，查過就留著（重畫左下角時重查；查不到的 1 分鐘後才再查）
+  /** 開著「同步美容美髮」而且美容美髮有造型時，是美容美髮裡現在的（含試穿）；否則是綁定角色目前的；都沒有回傳 null */
+  async function look() {
+    if (cfg.sync) {
+      const cur = window.Beauty?.current?.();
+      const l = cur?.doll ? window.Beauty.headLook?.() : null;
+      if (l) return { ...l, name: cur.name || "" };
+    }
+    const name = bound();
+    if (!name || !TAURI || !window.Beauty?.charHeadLook) return null;
+    if (boundLook?.name !== name || (boundLook.failed && Date.now() - boundLook.failed > 60000)) {
+      const mine = { name, failed: 0 };
+      mine.p = window.Beauty.charHeadLook(name).catch(() => { mine.failed = Date.now(); return null; });
+      boundLook = mine;
+    }
+    const l = await boundLook.p;
+    return l ? { ...l, name } : null;
+  }
+  /** 通知其他工具：這隻角色的造型可能換了 */
+  const lookChanged = () => document.dispatchEvent(new CustomEvent("side-look"));
   async function load(manual) {
+    boundLook = null;
+    try { await paint(manual); } finally { lookChanged(); }
+  }
+  async function paint(manual) {
     $("#sideSync").checked = !!cfg.sync;
     const name = bound();
     inp.placeholder = "綁定角色";
@@ -1313,11 +1338,12 @@ const SideDoll = (() => {
     if (!cfg.sync) return;
     show(e.detail);
     showName(e.detail?.name || window.Beauty?.current?.().name);
+    lookChanged();
   });
   document.addEventListener("beauty-tags", (e) => { if (cfg.sync) styleName(window.Beauty?.current?.().name ? e.detail : null); });
   document.addEventListener("beauty-ready", () => load(false));
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(fit).observe(box);
-  return { load };
+  return { load, look };
 })();
 window.SideDoll = SideDoll;
 

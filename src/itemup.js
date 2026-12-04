@@ -67,6 +67,8 @@ if (typeof document !== "undefined") (() => {
     icons.clear();
     failedAt.clear();
     wantIcon.clear();
+    lookNames.clear();
+    lookKey = null;
   }
   function fillIcon(el, png) {
     el.innerHTML = "";
@@ -97,10 +99,23 @@ if (typeof document !== "undefined") (() => {
       try { pngs = await invoke("item_icons_by_id", { gameDir: gameDir(), items: normal }); } catch (_) {}
       normal.forEach(([f, id], i) => got.set(`${f}|${id}`, pngs[i] || null));
     }
-    // 髮型、臉型：一個一個畫頭像
-    for (const [f, id] of split) {
-      if (!isStyle(f) || gen !== iconGen) continue;
-      got.set(`${f}|${id}`, await styleThumb(f, id));
+    // 髮型、臉型：一個一個畫頭像；另一半（髮型配的臉、臉型配的髮型）和膚色用左下角那隻角色的
+    const styles = split.filter(([f]) => isStyle(f));
+    if (styles.length) {
+      const base = await baseLook();
+      const lk = JSON.stringify(base);
+      if (gen === iconGen) {
+        // 配的造型和之前畫好的那些不一樣了：之前畫好的也要重畫（這一批直接照新的畫）
+        if (lookKey !== null && lk !== lookKey) dropStyleIcons();
+        lookKey = lk;
+      }
+      for (const [f, id] of styles) {
+        if (gen !== iconGen) break;
+        const key = `${f}|${id}`;
+        const t = await styleThumb(f, id, base);
+        got.set(key, t.png);
+        if (t.who !== null) lookNames.set(key, t.who); else lookNames.delete(key);
+      }
     }
     iconBusy = false;
     // 讀的過程中按了重新檢查：這批結果已經過期，丟掉
@@ -114,11 +129,52 @@ if (typeof document !== "undefined") (() => {
     }
     if (wantIcon.size) flushIcons();
   }
-  /** 髮型、臉型的小圖：只畫頭（髮型配預設的臉、臉型配預設的髮型，和美容美髮「收藏的外觀」的頭像一樣） */
-  async function styleThumb(folder, id) {
-    const req = { game_dir: gameDir(), mode: "head", gender: styleGender(folder, id) || null };
-    req[folder === HAIR ? "hair" : "face"] = { id };
-    try { return (await invoke("beauty_render", { req })).png || null; } catch (_) { return null; }
+  /* ---------- 髮型、臉型的頭像配誰的臉、誰的髮型 ----------
+   * 左下角那隻角色的：綁定的角色；開著「同步美容美髮」時是美容美髮裡現在的造型（含試穿）。
+   * 沒有綁定角色就配預設的臉、預設的髮型 */
+  let lookKey = null;           // 畫好的頭像是配哪個造型畫的（null = 還沒畫過）
+  const lookNames = new Map();  // "資料夾|編號" → 這張頭像的另一半配的是哪隻角色（名稱；配預設的就沒有這一筆）
+  const baseLook = async () => { try { return (await window.SideDoll?.look?.()) || null; } catch (_) { return null; } };
+  /** 配的造型換了：畫好的頭像都要重畫，道具的圖示不動。畫面上的髮型、臉型重新排隊（看得到的才畫；舊的圖先留著，新的畫好再換上） */
+  function dropStyleIcons() {
+    for (const k of [...icons.keys()]) if (isStyle(k.slice(0, k.indexOf("|")))) { icons.delete(k); failedAt.delete(k); }
+    lookNames.clear();
+    if (io) for (const el of $$("#iuGrid .iu-item.style")) { io.unobserve(el); io.observe(el); }
+  }
+  // 左下角的角色換了造型（切換「同步美容美髮」、在美容美髮試穿、綁定角色）：頭像跟著重畫
+  let lookTimer = null;
+  document.addEventListener("side-look", () => {
+    clearTimeout(lookTimer);
+    lookTimer = setTimeout(async () => {
+      if (lookKey === null) return; // 還沒畫過頭像
+      const lk = JSON.stringify(await baseLook());
+      if (lk === lookKey) return;
+      // 正在畫的那一批是照舊的造型畫的，作廢；下一批會照新的畫
+      iconGen++;
+      lookKey = lk;
+      dropStyleIcons();
+    }, 300);
+  });
+  /** 髮型、臉型的小圖：只畫頭。回傳 { png, who }；who = 另一半配的是哪隻角色的（名稱，可能是空字串）；配預設的是 null */
+  async function styleThumb(folder, id, base) {
+    const part = folder === HAIR ? "hair" : "face", other = folder === HAIR ? "face" : "hair";
+    // 照順序試：配那隻角色的另一半 → 那隻角色的另一半在遊戲資料裡找不到（會少畫一半）時，膚色照舊、另一半用預設的 → 都不行就和沒有角色時一樣
+    const bare = { game_dir: gameDir(), mode: "head", gender: styleGender(folder, id) || null, [part]: { id } };
+    const tries = [];
+    if (base) {
+      const skinned = { ...bare, gender: base.gender || bare.gender, skin: base.skin || null, skin_id: base.skin_id || null };
+      if (base[other]) tries.push([{ ...skinned, [other]: base[other] }, base.name || ""]);
+      tries.push([skinned, null]);
+    }
+    tries.push([bare, null]);
+    for (let i = 0; i < tries.length; i++) {
+      const [req, who] = tries[i];
+      try {
+        const out = await invoke("beauty_render", { req });
+        if (out?.png && (i === tries.length - 1 || out[`${other}_id`] != null)) return { png: out.png, who };
+      } catch (_) {}
+    }
+    return { png: null, who: null };
   }
   const io = typeof IntersectionObserver !== "undefined" ? new IntersectionObserver((ents) => {
     for (const e of ents) {
@@ -342,7 +398,9 @@ if (typeof document !== "undefined") (() => {
     if (style) {
       // 髮型、臉型沒有說明文字（遊戲裡的名稱前面還會帶顏色），直接告訴去哪裡試戴
       const where = it.folder === HAIR ? "變更髮型" : "變更臉型";
-      desc.textContent = `同一個造型的不同顏色只列一筆。到「美容美髮」的「${where}」搜尋這個名稱就可以試戴。`;
+      const who = lookNames.get(key);
+      const withWho = who === undefined ? "" : `頭像的${it.folder === HAIR ? "臉型" : "髮型"}和膚色是左下角角色${who ? `「${who}」` : ""}的。`;
+      desc.textContent = `${withWho}同一個造型的不同顏色只列一筆。到「美容美髮」的「${where}」搜尋這個名稱就可以試戴。`;
       return;
     }
     try {

@@ -2031,6 +2031,18 @@ if (typeof document !== "undefined") (() => {
       save(); renderPage(); renderPick(); renderEquipped();
     },
     charLook,
+    /** 美容美髮現在的膚色、髮型、臉型（含試穿與自己選的顏色、混染），給其他工具畫頭像時套用（更新道具的髮型、臉型）。
+     *  還沒有任何造型時回傳 null */
+    headLook: () => {
+      if (!ch && !st.tryHair && !st.tryFace && !st.hairColor && !st.faceColor && !st.hairMix && !st.faceMix && !st.skinId) return null;
+      const r = lookReq(st.tryHair, st.tryFace, "head");
+      return { gender: r.gender, skin: r.skin, skin_id: r.skin_id, hair: r.hair, face: r.face };
+    },
+    /** 某個角色目前的膚色、髮型、臉型（查詢結果有快取，和左下角畫那隻角色時查的是同一份） */
+    charHeadLook: async (name) => {
+      const r = charReq(await invoke("maple_lookup", { name, force: false }));
+      return { gender: r.gender, skin: r.skin, skin_id: null, hair: r.hair, face: r.face };
+    },
     /** 其他工具（更新道具）把一件時裝加進變更點裝的收藏；回傳現在有沒有在收藏裡 */
     isFav,
     addFav: (item) => { addFav(item); return isFav(item.id); },
