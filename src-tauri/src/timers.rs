@@ -553,21 +553,26 @@ pub(crate) fn install_overlay_subclass(app: &AppHandle, w: &WebviewWindow) {
 }
 
 fn create_overlay(app: &AppHandle, o: &Overlay) -> Result<WebviewWindow, String> {
-    let w = WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App("overlay.html".into()))
-        .title("計時器浮動視窗")
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(true)
-        .focused(false)
-        // 點擊、拖曳都不會搶走遊戲的焦點；也不會因為被啟用而畫出系統標題列
-        .focusable(false)
-        .visible(false)
-        .min_inner_size(140.0, 50.0)
-        .build()
-        .map_err(|e| format!("浮動視窗建立失敗：{e}"))?;
+    // 沿用主視窗那一份瀏覽器元件（Windows 在背景更新它之後才建立得起來，見 web.rs 的 EnvKind）；
+    // 沿用的建立不起來，會照以前的方式再建立一次
+    let w = crate::web::env_try(crate::web::EnvKind::App, |share| {
+        let b = WebviewWindowBuilder::new(app, OVERLAY_LABEL, WebviewUrl::App("overlay.html".into()))
+            .title("計時器浮動視窗")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(true)
+            .focused(false)
+            // 點擊、拖曳都不會搶走遊戲的焦點；也不會因為被啟用而畫出系統標題列
+            .focusable(false)
+            .visible(false)
+            .min_inner_size(140.0, 50.0);
+        let b = if share { crate::web::env_share_win(crate::web::EnvKind::App, b) } else { b };
+        b.build()
+    })
+    .map_err(|e| format!("浮動視窗建立失敗：{e}"))?;
     install_overlay_subclass(app, &w);
     let _ = w.set_size(PhysicalSize::new(o.w.max(140), o.h.max(50)));
     let _ = w.set_position(PhysicalPosition::new(o.x, o.y));

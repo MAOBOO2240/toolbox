@@ -20,6 +20,7 @@ use webview2_com::{
     SourceChangedEventHandler, StateChangedEventHandler, WebMessageReceivedEventHandler, WindowCloseRequestedEventHandler,
     ZoomFactorChangedEventHandler,
 };
+use webview2_com::BrowserProcessExitedEventHandler;
 use windows_core::{Interface, BOOL, HSTRING, PWSTR};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_SHIFT};
 
@@ -27,6 +28,77 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, V
 pub struct Wv {
     pub controller: ICoreWebView2Controller,
     pub core: ICoreWebView2,
+}
+
+/* ---------------- 留著沿用的環境 ---------------- */
+
+/// 留著給之後建立的網頁元件沿用的 WebView2 環境（為什麼要沿用，見 web.rs「沿用已經在跑的瀏覽器元件」）。
+/// 環境只在主執行緒上使用（建立網頁元件的時候）；其他執行緒只是拿著它、複製一份交給主執行緒。
+pub struct SharedEnv(ICoreWebView2Environment);
+unsafe impl Send for SharedEnv {}
+
+impl SharedEnv {
+    pub fn new(env: ICoreWebView2Environment) -> Self {
+        Self(env)
+    }
+    pub fn get(&self) -> ICoreWebView2Environment {
+        self.0.clone()
+    }
+}
+
+/// 這個環境用的 WebView2 版本（查問題用）
+pub fn env_version(env: &ICoreWebView2Environment) -> String {
+    unsafe { text(|p| env.BrowserVersionString(p)) }
+}
+
+/// 這個環境的瀏覽器程序結束時（它的網頁都關了，或不正常結束）通知。掛不上去（很舊的 WebView2）回傳 false。
+/// 通知是在主執行緒、WebView2 自己的通知裡面：裡面不可以把這個環境放掉（要晚一點再放）
+pub fn on_browser_exit(env: &ICoreWebView2Environment, f: impl Fn() + 'static) -> bool {
+    let Ok(e5) = env.cast::<ICoreWebView2Environment5>() else { return false };
+    let h = BrowserProcessExitedEventHandler::create(Box::new(move |_env, _args| {
+        f();
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe { e5.add_BrowserProcessExited(&h, &mut token).is_ok() }
+}
+
+/* ---------------- 建立失敗留下的空外框 ---------------- */
+
+/// 底層（wry）幫每個網頁元件在視窗裡建立的外框（子視窗）用的類別名稱
+const FRAME_CLASS: &str = "WRY_WEBVIEW";
+
+/// 這個視窗裡現在有哪些網頁元件的外框。哪個執行緒呼叫都可以
+pub fn frames(parent: isize) -> Vec<isize> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowExW;
+    let class: Vec<u16> = FRAME_CLASS.encode_utf16().chain(std::iter::once(0)).collect();
+    let mut out = Vec::new();
+    let mut after = std::ptr::null_mut();
+    while out.len() < 4096 {
+        let h = unsafe { FindWindowExW(parent as _, after, class.as_ptr(), std::ptr::null()) };
+        if h.is_null() {
+            break;
+        }
+        out.push(h as isize);
+        after = h;
+    }
+    out
+}
+
+/// （主執行緒）網頁元件建立失敗時，底層會把外框留在視窗裡：是空的、看不到，可是蓋在網頁上面，底下的網頁就點不到了。
+/// 把這些收掉——只收還在這個視窗裡、確實是外框、而且裡面什麼都沒有的
+pub fn drop_empty_frames(parent: isize, frames: &[isize]) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{DestroyWindow, GetClassNameW, GetParent, GetWindow, GW_CHILD};
+    for &h in frames {
+        unsafe {
+            let mut name = [0u16; 32];
+            let n = GetClassNameW(h as _, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
+            let is_frame = String::from_utf16_lossy(&name[..n.min(name.len())]) == FRAME_CLASS;
+            if is_frame && GetParent(h as _) as isize == parent && GetWindow(h as _, GW_CHILD).is_null() {
+                DestroyWindow(h as _);
+            }
+        }
+    }
 }
 
 unsafe fn text(f: impl FnOnce(*mut PWSTR) -> windows_core::Result<()>) -> String {

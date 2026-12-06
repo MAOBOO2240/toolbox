@@ -42,21 +42,26 @@ fn window(app: &AppHandle) -> Option<WebviewWindow> {
     if let Some(w) = app.get_webview_window(LABEL) {
         return Some(w);
     }
-    let w = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("notify.html".into()))
-        .title("工具箱通知")
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .focused(false)
-        // 點通知不會搶走遊戲的焦點；也不會因為被啟用而畫出系統標題列
-        .focusable(false)
-        .visible(false)
-        .inner_size(W, H)
-        .build()
-        .ok()?;
+    // 沿用主視窗那一份瀏覽器元件（Windows 在背景更新它之後才建立得起來，見 web.rs 的 EnvKind）；
+    // 沿用的建立不起來，會照以前的方式再建立一次
+    let w = crate::web::env_try(crate::web::EnvKind::App, |share| {
+        let b = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("notify.html".into()))
+            .title("工具箱通知")
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .focused(false)
+            // 點通知不會搶走遊戲的焦點；也不會因為被啟用而畫出系統標題列
+            .focusable(false)
+            .visible(false)
+            .inner_size(W, H);
+        let b = if share { crate::web::env_share_win(crate::web::EnvKind::App, b) } else { b };
+        b.build()
+    })
+    .ok()?;
     // 和計時器浮動視窗一樣，攔下系統畫標題列（右上角 - 口 x）與邊框的訊息
     crate::timers::install_overlay_subclass(app, &w);
     Some(w)

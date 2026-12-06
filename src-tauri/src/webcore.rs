@@ -150,6 +150,16 @@ pub fn is_app_str(s: &str) -> bool {
     Url::parse(s.trim()).is_ok_and(|u| is_app_target(&u))
 }
 
+/* ---------------- 建立網頁元件失敗 ---------------- */
+
+/// 建立網頁元件的錯誤訊息裡，有沒有「連不上瀏覽器元件」的那兩種錯誤碼（有就回傳那個錯誤碼）：
+/// 0x80010108 = 原本連著的瀏覽器元件斷線了；0x8007139F = 瀏覽器元件的狀態不對（資料夾被另一版佔著）。
+/// 多半是 Windows 在背景更新了 WebView2，而本程式還開著：要把程式整個關掉重開
+pub fn runtime_gone(msg: &str) -> Option<&'static str> {
+    let low = msg.to_ascii_lowercase();
+    ["0x80010108", "0x8007139F"].into_iter().find(|code| low.contains(&code.to_ascii_lowercase()))
+}
+
 /* ---------------- 搜尋引擎、網址列輸入 ---------------- */
 
 pub struct Engine {
@@ -1391,6 +1401,20 @@ pub fn place_rect(place: &Place, w: i32, h: i32, wa: Option<(i32, i32, i32, i32)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_gone_codes() {
+        // 使用者實際看到的那一句（Windows 更新了 WebView2 之後開瀏覽器視窗）
+        let seen = "runtime error: failed to create webview: WebView2 error: WindowsError(Error { code: HRESULT(0x80010108), message: \"用戶端中斷了已啟動物件的連線。\" })";
+        assert_eq!(runtime_gone(seen), Some("0x80010108"));
+        // 另一種：資料夾被另一版佔著；大小寫都認得
+        assert_eq!(runtime_gone("WindowsError(Error { code: HRESULT(0x8007139F), message: \"...\" })"), Some("0x8007139F"));
+        assert_eq!(runtime_gone("hresult(0x8007139f)"), Some("0x8007139F"));
+        // 其他的錯誤照原樣顯示
+        assert_eq!(runtime_gone("a webview with label `web-w1-bar` already exists"), None);
+        assert_eq!(runtime_gone("HRESULT(0x80070057)"), None);
+        assert_eq!(runtime_gone(""), None);
+    }
 
     #[test]
     fn popup_placement() {

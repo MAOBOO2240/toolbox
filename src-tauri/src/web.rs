@@ -1136,6 +1136,219 @@ fn with_wv(wv: &Webview, f: impl FnOnce(&webnative::Wv) + Send + 'static) {
 #[cfg(not(windows))]
 fn with_wv(_wv: &Webview, _f: impl FnOnce(&webnative::Wv) + Send + 'static) {}
 
+/* ---------------- 沿用已經在跑的瀏覽器元件 ---------------- */
+
+/// 每建立一個網頁元件（WebView2），底層預設都會重新找一次電腦上裝的瀏覽器元件。Windows 會在背景自動更新它：
+/// 更新完之後「重新找」會找到新版，可是同一個資料夾還被本程式正在用的舊版佔著，新版起不來——之後開視窗、開分頁、
+/// 計時器浮動視窗全部失敗（0x80010108「用戶端中斷了已啟動物件的連線」），要把程式整個關掉重開才會好。
+/// 所以把已經在跑的那一個記下來，之後建立的都沿用它（微軟建議的做法）：更新完照常用原本那一版，下次開程式才換新版。
+/// - App：程式自己的頁面（主視窗、瀏覽器視窗的工具列、選單、計時器浮動視窗、通知）。主視窗一直都在，啟動時記一次
+/// - Profile：瀏覽器視窗裡的網頁。有瀏覽器視窗開著的期間才沿用；全部關掉（它的瀏覽器元件也跟著結束）就不記，下次重新找
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum EnvKind {
+    App,
+    Profile,
+}
+
+#[cfg(windows)]
+struct EnvSlot {
+    env: Option<webnative::SharedEnv>,
+    /// 第幾次記的（瀏覽器元件結束的通知晚到時，用來認出記著的已經換成別的了）
+    gen: u64,
+}
+
+#[cfg(windows)]
+static ENVS: Mutex<[EnvSlot; 2]> = Mutex::new([EnvSlot { env: None, gen: 0 }, EnvSlot { env: None, gen: 0 }]);
+
+#[cfg(windows)]
+fn env_get(kind: EnvKind) -> Option<webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Environment> {
+    if crate::dbg::fresh_env() {
+        return None;
+    }
+    lock(&ENVS)[kind as usize].env.as_ref().map(|e| e.get())
+}
+
+/// 這一類現在有沒有記著可以沿用的
+pub(crate) fn env_has(kind: EnvKind) -> bool {
+    #[cfg(windows)]
+    {
+        !crate::dbg::fresh_env() && lock(&ENVS)[kind as usize].env.is_some()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = kind;
+        false
+    }
+}
+
+/// 記下這個網頁元件用的環境（這一類還沒有記的時候才記）。到主執行緒才拿得到，所以可能晚一點點才記好
+#[cfg(windows)]
+fn env_remember(kind: EnvKind, wv: &Webview) {
+    if lock(&ENVS)[kind as usize].env.is_some() {
+        return;
+    }
+    let _ = wv.with_webview(move |pw| {
+        let env = pw.environment();
+        let ver = webnative::env_version(&env);
+        let gen = {
+            let mut g = lock(&ENVS);
+            let slot = &mut g[kind as usize];
+            if slot.env.is_some() {
+                return;
+            }
+            slot.gen += 1;
+            slot.env = Some(webnative::SharedEnv::new(env.clone()));
+            slot.gen
+        };
+        // 網頁那一份的瀏覽器元件整個結束了（視窗全關了，或當掉）：記著的不能再沿用，下次重新找
+        if kind == EnvKind::Profile {
+            webnative::on_browser_exit(&env, move || env_exited(kind, gen));
+        }
+        crate::dlog!("[env] {kind:?}：記下來沿用（WebView2 {ver}）");
+    });
+}
+
+#[cfg(not(windows))]
+fn env_remember(_kind: EnvKind, _wv: &Webview) {}
+
+/// 程式啟動時（主視窗已經建立好了）：記下主視窗用的環境
+pub(crate) fn env_init(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        env_remember(EnvKind::App, w.as_ref());
+    }
+}
+
+/// （主執行緒，WebView2 的通知裡面）記著的那個環境的瀏覽器元件結束了
+#[cfg(windows)]
+fn env_exited(kind: EnvKind, gen: u64) {
+    let gone = {
+        let mut g = lock(&ENVS);
+        let slot = &mut g[kind as usize];
+        if slot.gen == gen {
+            slot.env.take()
+        } else {
+            None
+        }
+    };
+    if let Some(env) = gone {
+        crate::dlog!("[env] {kind:?}：瀏覽器元件結束了，下次重新找");
+        env_drop(env);
+    }
+}
+
+/// 把不用的環境放掉：一律晚一點、回到主執行緒才放（不可以在它自己的通知裡面放，也不要在別的執行緒放）
+#[cfg(windows)]
+fn env_drop(env: webnative::SharedEnv) {
+    std::thread::spawn(move || {
+        if let Some(app) = APP_HANDLE.get() {
+            let _ = app.run_on_main_thread(move || drop(env));
+        }
+    });
+}
+
+/// 不再沿用這一類記著的環境（下次建立時重新找）
+pub(crate) fn env_forget(kind: EnvKind) {
+    #[cfg(windows)]
+    {
+        let gone = lock(&ENVS)[kind as usize].env.take();
+        if let Some(env) = gone {
+            crate::dlog!("[env] {kind:?}：不再沿用");
+            env_drop(env);
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = kind;
+}
+
+/// 有記著的環境就沿用（沒有就照原本的方式，由底層自己找）
+#[cfg(windows)]
+fn env_share(kind: EnvKind, b: WebviewBuilder<tauri::Wry>) -> WebviewBuilder<tauri::Wry> {
+    match env_get(kind) {
+        Some(env) => b.with_environment(env),
+        None => b,
+    }
+}
+
+#[cfg(not(windows))]
+fn env_share(_kind: EnvKind, b: WebviewBuilder<tauri::Wry>) -> WebviewBuilder<tauri::Wry> {
+    b
+}
+
+/// 同上，自己一個視窗的那種（選單、計時器浮動視窗、通知）
+#[cfg(windows)]
+pub(crate) fn env_share_win<'a>(kind: EnvKind, b: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    match env_get(kind) {
+        Some(env) => b.with_environment(env),
+        None => b,
+    }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn env_share_win<'a>(_kind: EnvKind, b: WebviewWindowBuilder<'a, tauri::Wry, AppHandle>) -> WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
+    b
+}
+
+/// 建立網頁元件：先沿用記著的環境（make(true)）；這樣建立不起來，就照以前的方式——重新找一次瀏覽器元件——
+/// 再建立一次（make(false)），所以最差也跟沒有沿用的時候一樣。
+/// 只有「網頁元件建立不起來」才重來；別種錯誤（例如同名的已經存在）重來也一樣，直接回報
+pub(crate) fn env_try<T>(kind: EnvKind, make: impl Fn(bool) -> tauri::Result<T>) -> tauri::Result<T> {
+    if !env_has(kind) {
+        // 程式自己的頁面：啟動時沒記到的話現在補記（這一次來不及用，下一次就有了）
+        if kind == EnvKind::App {
+            if let Some(app) = APP_HANDLE.get() {
+                env_init(app);
+            }
+        }
+        return make(false);
+    }
+    match make(true) {
+        Err(e) if matches!(e, tauri::Error::Runtime(_)) => {
+            crate::dlog!("[env] {kind:?}：沿用的建立不起來（{e}），重新找一次瀏覽器元件");
+            // 網頁那一份：記著的八成已經不能用了（它的瀏覽器元件結束了），之後也不要再沿用它
+            if kind == EnvKind::Profile {
+                env_forget(kind);
+            }
+            make(false)
+        }
+        r => r,
+    }
+}
+
+/// 在瀏覽器視窗裡加一個網頁元件。建立失敗時，底層會把它的外框留在視窗裡（空的、看不到，可是蓋在網頁上面，
+/// 底下的網頁會點不到）：把這次多出來的空外框收掉。
+/// locked = 這次建立有拿著「正在建立」的鎖（同一時間只有這一個在建立，多出來的一定是這次留下的）；沒拿著就不收
+fn add_child_clean(app: &AppHandle, win: &Window, b: WebviewBuilder<tauri::Wry>, pos: PhysicalPosition<i32>, size: PhysicalSize<u32>, locked: bool) -> tauri::Result<Webview> {
+    #[cfg(windows)]
+    {
+        let hwnd = win.hwnd().map(|h| h.0 as isize).unwrap_or(0);
+        let before = if locked && hwnd != 0 { Some(webnative::frames(hwnd)) } else { None };
+        let made = win.add_child(b, pos, size);
+        if let (Err(_), Some(before)) = (&made, before) {
+            let left: Vec<isize> = webnative::frames(hwnd).into_iter().filter(|h| !before.contains(h)).collect();
+            if !left.is_empty() {
+                crate::dlog!("[env] 建立失敗，收掉留下的空外框 {} 個", left.len());
+                let _ = app.run_on_main_thread(move || webnative::drop_empty_frames(hwnd, &left));
+            }
+        }
+        made
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (app, locked);
+        win.add_child(b, pos, size)
+    }
+}
+
+/// 建立網頁元件失敗時給使用者看的訊息。連不上瀏覽器元件（多半是它剛被 Windows 更新、原本那一版還佔著資料夾）的時候，
+/// 直接講怎麼處理：把程式整個關掉重開
+pub(crate) fn create_err(what: &str, e: impl std::fmt::Display) -> String {
+    let raw = e.to_string();
+    match webcore::runtime_gone(&raw) {
+        Some(code) => format!("{what}建立失敗：連不上瀏覽器元件（多半是 Windows 剛更新了它）。請從右下角的圖示按右鍵「結束工具箱」，再重新開啟（{code}）"),
+        None => format!("{what}建立失敗：{raw}"),
+    }
+}
+
 /// 同一時間只能建立一個網頁元件（WebView2）。建立的時候主執行緒會一邊等、一邊繼續處理別的訊息，
 /// 這時候如果又開始建立另一個（例如擴充功能一口氣開好幾個分頁），兩個會互相等，整個程式就卡住不動。
 /// - 背景執行緒要建立：先拿這把鎖（排隊）
@@ -1800,8 +2013,11 @@ fn spare_make(app: &AppHandle, wid: &str, tries: u32) {
     }) else {
         return;
     };
-    let b = page_builder(app, wid, &tid, blank, None, is_incognito(wid)).focused(false);
-    let made = win.add_child(b, PhysicalPosition::new(-96i32, -96i32), PhysicalSize::new(32u32, 32u32));
+    let incognito = is_incognito(wid);
+    let made = env_try(EnvKind::Profile, |share| {
+        let b = page_builder(app, wid, &tid, blank.clone(), None, incognito).focused(false);
+        add_child_clean(app, &win, if share { env_share(EnvKind::Profile, b) } else { b }, PhysicalPosition::new(-96i32, -96i32), PhysicalSize::new(32u32, 32u32), true)
+    });
     drop(creating);
     let made = match made {
         Ok(w) => w,
@@ -2150,7 +2366,15 @@ fn add_page(app: &AppHandle, win: &Window, wid: &str, tid: &str, url: Url, pos: 
     let ext = if incognito { None } else { ext_pending() };
     let had = ext.is_some();
     let creating = creating();
-    let made = match win.add_child(page_builder(app, wid, tid, url.clone(), ext, incognito), pos, size) {
+    let locked = creating.is_some();
+    // 沿用已經在跑的那一份瀏覽器元件（見 EnvKind）；沿用的建立不起來，會照以前的方式再建立一次
+    let build = |ext: Option<PathBuf>| {
+        env_try(EnvKind::Profile, |share| {
+            let b = page_builder(app, wid, tid, url.clone(), ext.clone(), incognito);
+            add_child_clean(app, win, if share { env_share(EnvKind::Profile, b) } else { b }, pos, size, locked)
+        })
+    };
+    let made = match build(ext) {
         Ok(w) => {
             if had {
                 ext_mark_loaded();
@@ -2165,12 +2389,14 @@ fn add_page(app: &AppHandle, win: &Window, wid: &str, tid: &str, url: Url, pos: 
         Err(e) if had => {
             eprintln!("擴充功能載入失敗：{e}");
             EXT_BROKEN.store(true, Ordering::SeqCst);
-            win.add_child(page_builder(app, wid, tid, url, None, incognito), pos, size).map_err(|e| format!("網頁建立失敗：{e}"))
+            build(None).map_err(|e| create_err("網頁", e))
         }
-        Err(e) => Err(format!("網頁建立失敗：{e}")),
+        Err(e) => Err(create_err("網頁", e)),
     };
     drop(creating);
     let made = made?;
+    // 之後在瀏覽器視窗裡建立的網頁元件都沿用這一份
+    env_remember(EnvKind::Profile, &made);
     attach_native(&made, wid, tid, true);
     us::booted(&made, wid, tid);
     // 靜音的分頁維持靜音
@@ -2565,7 +2791,16 @@ fn new_window(app: &AppHandle, url: Option<String>, incognito: bool, near: Optio
         s.dirty = true;
         w
     };
-    open_window(app, &w.id, true)?;
+    if let Err(e) = open_window(app, &w.id, true) {
+        // 開不起來：剛加的這一筆不要留著（不然主程式會多一張打不開的卡片）
+        {
+            let mut s = st();
+            s.file.wins.retain(|x| x.id != w.id);
+            s.dirty = true;
+        }
+        emit_main(app);
+        return Err(e);
+    }
     // 使用者是在本程式（主程式或另一個瀏覽器視窗）裡開的：新視窗拿到鍵盤、放到最前面；
     // 遊戲在前景時不搶（維持邊玩邊用）
     #[cfg(windows)]
@@ -2698,16 +2933,28 @@ fn open_window(app: &AppHandle, id: &str, reveal: bool) -> Result<(), String> {
 
     let size = win.inner_size().unwrap_or(PhysicalSize::new(w, h));
     let ((bp, bs), _, (ppos, psz)) = geometry(id, &win, size);
-    // 上面：分頁列、工具列、書籤列（本機頁面）
-    let bar = WebviewBuilder::new(bar_label(id), WebviewUrl::App("web.html".into())).disable_drag_drop_handler();
-    let bar = {
-        let _creating = creating();
-        win.add_child(bar, bp, bs).map_err(|e| format!("工具列建立失敗：{e}"))?
-    };
-    attach_native(&bar, id, "", false);
-    // 下面：目前分頁的網頁（其他分頁點到時才載入）
-    let url = page_url(&cfg.url);
-    add_page(app, &win, id, &cfg.active, url, ppos, psz)?;
+    let made = (|| {
+        // 上面：分頁列、工具列、書籤列（本機頁面）。沿用主視窗那一份瀏覽器元件（見 EnvKind）
+        let bar = {
+            let creating = creating();
+            env_try(EnvKind::App, |share| {
+                let b = WebviewBuilder::new(bar_label(id), WebviewUrl::App("web.html".into())).disable_drag_drop_handler();
+                add_child_clean(app, &win, if share { env_share(EnvKind::App, b) } else { b }, bp, bs, creating.is_some())
+            })
+            .map_err(|e| create_err("工具列", e))?
+        };
+        attach_native(&bar, id, "", false);
+        // 下面：目前分頁的網頁（其他分頁點到時才載入）
+        let url = page_url(&cfg.url);
+        add_page(app, &win, id, &cfg.active, url, ppos, psz)
+    })();
+    if let Err(e) = made {
+        // 開到一半建立不起來：不要留一個空的視窗在畫面上（這個視窗的記錄還在，之後可以再開）
+        us::forget(app, id, &cfg.active);
+        rt(|m| m.remove(id));
+        let _ = win.destroy();
+        return Err(e);
+    }
 
     let (app2, id2, win2) = (app.clone(), id.to_string(), win.clone());
     win.on_window_event(move |ev| match ev {
@@ -2787,6 +3034,10 @@ fn open_window(app: &AppHandle, id: &str, reveal: bool) -> Result<(), String> {
             let hwnd = rt(|m| m.remove(&id2).map(|r| r.hwnd).unwrap_or(0));
             lock(&TYPING_HWND).retain(|h| *h != hwnd);
             shot_keep(&id2);
+            // 瀏覽器視窗全部關了：網頁那一份瀏覽器元件會跟著結束，記著的不再沿用（下次開視窗重新找）
+            if rt(|m| m.is_empty()) {
+                env_forget(EnvKind::Profile);
+            }
             emit_main(&app2);
         }
         _ => {}
@@ -4262,38 +4513,44 @@ fn open_ext_popup(app: &AppHandle, wid: &str, url: Url, anchor: (i32, i32, i32, 
     let page = active_page(app, wid).and_then(|p| p.url().ok()).map(|u| u.to_string()).or_else(|| get(wid).map(|w| w.url)).unwrap_or_default();
     let patch = EXT_TABS_JS.replace("__PAGE_URL__", &serde_json::to_string(&page).unwrap_or_else(|_| "\"\"".into())).replace("__CLOSE_MARK__", EXT_CLOSE_MARK);
     let ext_id = url.host_str().unwrap_or_default().to_string();
-    let (a1, w1) = (app.clone(), wid.to_string());
-    let (a0, w0) = (app.clone(), wid.to_string());
     let gen = EXT_POPUP_GEN.fetch_add(1, Ordering::SeqCst) + 1;
-    let mut b = WebviewBuilder::new(ext_popup_label(wid), WebviewUrl::External(url))
-        .data_directory(profile_dir())
-        .browser_extensions_enabled(true)
-        .initialization_script(&patch)
-        .disable_drag_drop_handler();
-    // 篡改猴的小選單最下面也加那一行說明
-    if crate::userscripts::TM_IDS.contains(&ext_id.as_str()) {
-        b = b.initialization_script(tm::note_script());
-    }
-    let b = b
-        // 小視窗的網頁自己要關掉（見 EXT_TABS_JS）：收起來
-        .on_document_title_changed(move |_wv, title| {
-            if title == EXT_CLOSE_MARK {
-                ext_popup_dismiss(&a0, &w0, gen);
-            }
-        })
-        // 小視窗裡按了會開分頁的東西（控制台、選項、說明網頁…）：開在這個瀏覽器視窗的新分頁，小視窗收起來（跟 Chrome 一樣）。
-        // 沒有接的話 WebView2 會直接不理，按了就像沒反應
-        .on_new_window(move |u, _features| {
-            let ok = !webcore::is_app_target(&u) && (web_url(&u) || (u.scheme() == "chrome-extension" && u.host_str() == Some(ext_id.as_str())));
-            crate::dlog!("[ext] 小視窗 {w1} 要開 {u} → {}", if ok { "開成分頁" } else { "不開" });
-            if ok {
-                open_ext_tab(&a1, &w1, None, &u);
-            }
-            NewWindowResponse::Deny
-        });
     let made = {
-        let _creating = creating();
-        win.add_child(b, PhysicalPosition::new(x, y), PhysicalSize::new(w as u32, h as u32)).map_err(|e| e.to_string())?
+        let creating = creating();
+        let locked = creating.is_some();
+        // 沿用網頁那一份瀏覽器元件（見 EnvKind）；沿用的建立不起來，會照以前的方式再建立一次
+        env_try(EnvKind::Profile, |share| {
+            let (a1, w1) = (app.clone(), wid.to_string());
+            let (a0, w0) = (app.clone(), wid.to_string());
+            let ext_id = ext_id.clone();
+            let mut b = WebviewBuilder::new(ext_popup_label(wid), WebviewUrl::External(url.clone()))
+                .data_directory(profile_dir())
+                .browser_extensions_enabled(true)
+                .initialization_script(&patch)
+                .disable_drag_drop_handler();
+            // 篡改猴的小選單最下面也加那一行說明
+            if crate::userscripts::TM_IDS.contains(&ext_id.as_str()) {
+                b = b.initialization_script(tm::note_script());
+            }
+            let b = b
+                // 小視窗的網頁自己要關掉（見 EXT_TABS_JS）：收起來
+                .on_document_title_changed(move |_wv, title| {
+                    if title == EXT_CLOSE_MARK {
+                        ext_popup_dismiss(&a0, &w0, gen);
+                    }
+                })
+                // 小視窗裡按了會開分頁的東西（控制台、選項、說明網頁…）：開在這個瀏覽器視窗的新分頁，小視窗收起來（跟 Chrome 一樣）。
+                // 沒有接的話 WebView2 會直接不理，按了就像沒反應
+                .on_new_window(move |u, _features| {
+                    let ok = !webcore::is_app_target(&u) && (web_url(&u) || (u.scheme() == "chrome-extension" && u.host_str() == Some(ext_id.as_str())));
+                    crate::dlog!("[ext] 小視窗 {w1} 要開 {u} → {}", if ok { "開成分頁" } else { "不開" });
+                    if ok {
+                        open_ext_tab(&a1, &w1, None, &u);
+                    }
+                    NewWindowResponse::Deny
+                });
+            add_child_clean(app, &win, if share { env_share(EnvKind::Profile, b) } else { b }, PhysicalPosition::new(x, y), PhysicalSize::new(w as u32, h as u32), locked)
+        })
+        .map_err(|e| e.to_string())?
     };
     // 保險：真的被關掉（沒經過上面那個通知）也把小視窗收起來
     {

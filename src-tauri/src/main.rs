@@ -341,6 +341,9 @@ fn main() {
             st.active = false;
             input::PASTE_ACTIVE.store(false, Ordering::SeqCst);
             setup_main_window(app, &st);
+            // 記下主視窗用的那一份瀏覽器元件：之後建立的（瀏覽器的工具列、選單、計時器浮動視窗、通知）都沿用它，
+            // Windows 在背景更新了瀏覽器元件也照常建立得起來
+            web::env_init(app.handle());
 
             let shared = Arc::new(Shared { state: Mutex::new(st), path });
             app.manage(shared.clone());

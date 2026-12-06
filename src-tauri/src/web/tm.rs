@@ -202,39 +202,42 @@ fn make(app: &AppHandle, wid: &str, tries: u32) {
         return;
     };
     let label = format!("webtm-{}", MADE.fetch_add(1, Ordering::SeqCst) + 1);
-    let only = url.clone();
-    let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
-    let w3 = wid.to_string();
-    let b = WebviewBuilder::new(&label, WebviewUrl::External(url))
-        .data_directory(profile_dir())
-        .browser_extensions_enabled(true)
-        .focused(false)
-        .disable_drag_drop_handler()
-        .on_navigation(move |u| *u == only)
-        // 這份文件自己不會開新視窗。會通知到這裡的只有一種情況：擴充功能的背景程式要開分頁，而瀏覽器元件剛好
-        // 把這件事通知給這個網頁——照擴充功能的小視窗那樣開成分頁（一般網頁，或開著的擴充功能自己的頁面）
-        .on_new_window(move |u, _features| {
-            let ok = !webcore::is_app_target(&u) && (web_url(&u) || (u.scheme() == "chrome-extension" && u.host_str().is_some_and(|h| ext_state().exts.get(h).is_some_and(|m| !m.off))));
-            crate::dlog!("[tm] 開新分頁的要求通知到讀取用的網頁：{u} → {}", if ok { "開成分頁" } else { "不開" });
-            if ok {
-                let wid = if get(&w3).is_some_and(|w| w.open) { Some(w3.clone()) } else { open_ids().into_iter().next() };
-                if let Some(wid) = wid {
-                    open_ext_tab(&a3, &wid, None, &u);
+    // 沿用網頁那一份瀏覽器元件（見 EnvKind）；沿用的建立不起來，會照以前的方式再建立一次
+    let made = env_try(EnvKind::Profile, |share| {
+        let only = url.clone();
+        let (a1, a2, a3) = (app.clone(), app.clone(), app.clone());
+        let w3 = wid.to_string();
+        let b = WebviewBuilder::new(&label, WebviewUrl::External(url.clone()))
+            .data_directory(profile_dir())
+            .browser_extensions_enabled(true)
+            .focused(false)
+            .disable_drag_drop_handler()
+            .on_navigation(move |u| *u == only)
+            // 這份文件自己不會開新視窗。會通知到這裡的只有一種情況：擴充功能的背景程式要開分頁，而瀏覽器元件剛好
+            // 把這件事通知給這個網頁——照擴充功能的小視窗那樣開成分頁（一般網頁，或開著的擴充功能自己的頁面）
+            .on_new_window(move |u, _features| {
+                let ok = !webcore::is_app_target(&u) && (web_url(&u) || (u.scheme() == "chrome-extension" && u.host_str().is_some_and(|h| ext_state().exts.get(h).is_some_and(|m| !m.off))));
+                crate::dlog!("[tm] 開新分頁的要求通知到讀取用的網頁：{u} → {}", if ok { "開成分頁" } else { "不開" });
+                if ok {
+                    let wid = if get(&w3).is_some_and(|w| w.open) { Some(w3.clone()) } else { open_ids().into_iter().next() };
+                    if let Some(wid) = wid {
+                        open_ext_tab(&a3, &wid, None, &u);
+                    }
                 }
-            }
-            NewWindowResponse::Deny
-        })
-        .on_page_load(move |_wv, p| {
-            if matches!(p.event(), PageLoadEvent::Finished) {
-                loaded(&a1);
-            }
-        })
-        .on_document_title_changed(move |_wv, title| {
-            if title.starts_with(MARK) {
-                read_soon(&a2, 150);
-            }
-        });
-    let made = win.add_child(b, PhysicalPosition::new(-96i32, -96i32), PhysicalSize::new(32u32, 32u32));
+                NewWindowResponse::Deny
+            })
+            .on_page_load(move |_wv, p| {
+                if matches!(p.event(), PageLoadEvent::Finished) {
+                    loaded(&a1);
+                }
+            })
+            .on_document_title_changed(move |_wv, title| {
+                if title.starts_with(MARK) {
+                    read_soon(&a2, 150);
+                }
+            });
+        add_child_clean(app, &win, if share { env_share(EnvKind::Profile, b) } else { b }, PhysicalPosition::new(-96i32, -96i32), PhysicalSize::new(32u32, 32u32), true)
+    });
     drop(creating);
     let made = match made {
         Ok(w) => w,

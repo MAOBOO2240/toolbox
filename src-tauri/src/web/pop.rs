@@ -256,22 +256,26 @@ fn ensure_window(app: &AppHandle, i: usize) -> Result<(), String> {
         return Ok(());
     }
     let _creating = creating();
-    let w = WebviewWindowBuilder::new(app, &name, WebviewUrl::App("web-menu.html".into()))
-        .title("瀏覽器選單")
-        .decorations(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .resizable(false)
-        .maximizable(false)
-        .minimizable(false)
-        .focused(false)
-        .focusable(false)
-        .visible(false)
-        .shadow(true)
-        .background_color(Color(31, 31, 31, 255))
-        .inner_size(280.0, 120.0)
-        .build()
-        .map_err(|e| format!("選單建立失敗：{e}"))?;
+    // 沿用主視窗那一份瀏覽器元件（見 EnvKind）；沿用的建立不起來，會照以前的方式再建立一次
+    let w = env_try(EnvKind::App, |share| {
+        let b = WebviewWindowBuilder::new(app, &name, WebviewUrl::App("web-menu.html".into()))
+            .title("瀏覽器選單")
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .resizable(false)
+            .maximizable(false)
+            .minimizable(false)
+            .focused(false)
+            .focusable(false)
+            .visible(false)
+            .shadow(true)
+            .background_color(Color(31, 31, 31, 255))
+            .inner_size(280.0, 120.0);
+        let b = if share { env_share_win(EnvKind::App, b) } else { b };
+        b.build()
+    })
+    .map_err(|e| create_err("選單", e))?;
     #[cfg(windows)]
     if let Ok(h) = w.hwnd() {
         let h = h.0 as isize;
