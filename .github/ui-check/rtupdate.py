@@ -782,6 +782,50 @@ def run():
     check("第四輪：原本的視窗打不開時，它的記錄還在（之後可以再開）", any(i == w1 for i, _, _ in ws), str(ws))
     check("第四輪：程式沒有當掉", app_proc.poll() is None, f"exit={app_proc.poll()}")
 
+    # ===== 第五輪：瀏覽器視窗開著的時候換版本，然後把視窗關掉、隔很短的時間就再打開 =====
+    # （原本那一版的網頁程序可能還在結束，這時候重新找會找到新版）每種間隔各重開一次程式來試
+    for gap in (0.1, 0.3, 0.8, 2.0):
+        stop_app()
+        reset_policies()
+        try:
+            os.remove(os.path.join(data_dir, "web.json"))
+        except Exception:
+            pass
+        m0 = err_mark()
+        main = start_app()
+        mp = main_page()
+        if not (main and mp):
+            check(f"第五輪（隔 {gap} 秒）：程式打開了、接得上主畫面", False)
+            continue
+        ok, r = mp.invoke("web_add")
+        time.sleep(5.0)
+        w1 = (r or {}).get("id") if ok else None
+        if not w1:
+            check(f"第五輪（隔 {gap} 秒）：換版本之前開得了瀏覽器視窗", False, str(r)[:200])
+            continue
+        switch_to_beta()
+        time.sleep(1.0)
+        mp.invoke("web_close", {"id": w1})
+        time.sleep(gap)
+        t0 = time.time()
+        ok, r = mp.invoke("web_open", {"id": w1})
+        took = time.time() - t0
+        time.sleep(3.5)
+        bw = browser_windows()
+        b = wv_browsers()
+        notes = [l for l in err_lines(m0) if "[env]" in l or "建立失敗" in l]
+        log(f"  [第五輪 隔 {gap} 秒] 關掉再開：", "成功" if ok else f"失敗 {str(r)[:300]}", f"花了 {took:.1f} 秒", [(t, n) for _, t, n in bw], b)
+        for l in notes[-6:]:
+            log("    程式記下的：", l[:200])
+        check(f"第五輪：視窗開著時換版本，關掉之後隔 {gap} 秒再開，打得開", ok and len(bw) == 1 and bw[0][2] >= 2, (str(r)[:200] if not ok else str([(t, n) for _, t, n in bw])) + f"；{b}")
+        if not ok:
+            # 打不開的話：過一下再開一次應該就好了（原本那一版的網頁程序結束了）
+            time.sleep(2.0)
+            ok2, r2 = mp.invoke("web_open", {"id": w1})
+            time.sleep(3.5)
+            bw = browser_windows()
+            check(f"第五輪（隔 {gap} 秒）：第一次打不開的話，過兩秒再開就打得開", ok2 and len(bw) == 1 and bw[0][2] >= 2, str(r2)[:200] if not ok2 else str([(t, n) for _, t, n in bw]))
+
 
 try:
     run()
