@@ -1,8 +1,13 @@
 # WebView2 在程式開著的時候換了版本（Windows 在背景自動更新 WebView2 就是這樣）之後，程式還能不能建立新的網頁元件：
-# 瀏覽器視窗（工具列＋網頁）、新分頁、計時器浮動視窗。
+# 瀏覽器視窗（工具列＋網頁）、新分頁、選單、計時器浮動視窗、右下角的通知。
 # 做法：測試機上另外裝一份版本不同的 WebView2（微軟官方的 Edge Beta，裡面帶著預覽版的 WebView2），
 # 程式照平常用正式版的 WebView2 開起來之後，才用測試機的登錄檔原則把「之後新建立的」改成用 Beta 那一份——
 # 和正式版自動更新之後的狀況一樣：舊版的還在跑，新建立的會找到新版。
+# 四輪：
+#   1. 換版本的時候沒有開著瀏覽器視窗（使用者遇到的狀況）；順便看平常「關掉馬上再開」照常
+#   2. 換版本的時候瀏覽器視窗開著
+#   3. 程式一打開就換版本（選單、通知都是換版本之後才第一次建立）
+#   4. 用查問題的開關（MAOBOO_FRESH_ENV）關掉「沿用」，讓建立真的失敗，看失敗之後有沒有收乾淨、訊息有沒有講怎麼處理
 # 結果寫到 uitest-out/（log.txt、summary.txt、截圖）
 import ctypes
 import ctypes.wintypes as wt
@@ -332,13 +337,16 @@ for pol in ("ChannelSearchKind", "ReleaseChannels", "BrowserExecutableFolder"):
     reg_del(pol)
 log("測試機的登錄檔（偵錯埠）", reg_set("AdditionalBrowserArguments", "--remote-debugging-port=0 --remote-allow-origins=*"))
 os.environ["MAOBOO_DEBUG"] = "1"
-APP_ERR = open(os.path.join(OUT, "app_stderr.txt"), "w", encoding="utf-8", errors="replace")
+APP_ERR_PATH = os.path.join(OUT, "app_stderr.txt")
+APP_ERR = open(APP_ERR_PATH, "w", encoding="utf-8", errors="replace")
 app_proc = None
 
 
-def start_app():
+def start_app(extra_env=None):
     global app_proc
-    app_proc = subprocess.Popen([EXE], stdout=APP_ERR, stderr=APP_ERR)
+    env = dict(os.environ)
+    env.update(extra_env or {})
+    app_proc = subprocess.Popen([EXE], stdout=APP_ERR, stderr=APP_ERR, env=env)
     main = wait_for(lambda: next((h for h in app_windows() if title(h) == "工具箱" and user32.IsWindowVisible(h)), 0), 60)
     time.sleep(4.0)
     return main
@@ -348,6 +356,23 @@ def stop_app():
     subprocess.run(["taskkill", "/IM", os.path.basename(EXE), "/F"], capture_output=True)
     wait_for(lambda: not wv_browsers(), 20, 1)
     time.sleep(1.0)
+
+
+def err_mark():
+    """程式的偵錯輸出目前寫到哪裡（之後只看這之後的）"""
+    try:
+        return os.path.getsize(APP_ERR_PATH)
+    except Exception:
+        return 0
+
+
+def err_lines(since=0):
+    try:
+        with open(APP_ERR_PATH, "rb") as f:
+            f.seek(since)
+            return [l.strip() for l in f.read().decode("utf-8", "replace").splitlines() if l.strip()]
+    except Exception:
+        return []
 
 
 def cdp_ports():
@@ -432,15 +457,36 @@ def wins(mp):
     return [(w["id"], w.get("open"), len(w.get("tabs", []))) for w in (r or {}).get("wins", [])] if ok else []
 
 
+NOT_BROWSER = ("工具箱", "計時器浮動視窗", "瀏覽器選單", "工具箱通知", "")
+
+
 def browser_windows():
-    """程式開著的瀏覽器視窗（不算主視窗、浮動視窗、選單）：[(hwnd, 標題, 裡面有幾個網頁元件)]"""
+    """程式開著的瀏覽器視窗（不算主視窗、浮動視窗、選單、通知、防止重複開啟用的隱形視窗）：[(hwnd, 標題, 裡面有幾個網頁元件的外框)]"""
     out = []
     for h in app_windows():
-        if not user32.IsWindowVisible(h) or title(h) in ("工具箱", "計時器浮動視窗", ""):
+        t = title(h)
+        if not user32.IsWindowVisible(h) or t in NOT_BROWSER or t.endswith("-siw"):
             continue
         kids = [c for c in children(h) if cls(c) == "WRY_WEBVIEW"]
-        out.append((h, title(h), len(kids)))
+        out.append((h, t, len(kids)))
     return out
+
+
+def named_windows(name):
+    """程式的某一種小視窗（選單、通知…，藏起來的也算）：[裡面有幾個網頁元件的外框]"""
+    return [len([c for c in children(h) if cls(c) == "WRY_WEBVIEW"]) for h in app_windows() if title(h) == name]
+
+
+def tab_titles(mp):
+    ok, r = mp.invoke("web_list")
+    return [t.get("title", "") for w in (r or {}).get("wins", []) for t in w.get("tabs", [])] if ok else []
+
+
+FRIENDLY = ("連不上瀏覽器元件", "結束工具箱")
+
+
+def friendly(msg):
+    return all(x in str(msg) for x in FRIENDLY)
 
 
 def switch_to_beta():
@@ -454,29 +500,30 @@ def total_tabs(mp):
     return sum(w[2] for w in wins(mp))
 
 
-def open_tabs(tag, mp, k):
-    """從某個瀏覽器視窗的工具列連開 k 個新分頁（和在網址列輸入網址、開在新分頁一樣）。
-    程式會預先準備 2 個空白網頁，開新分頁時先拿來用；連開 4 個，後面的才是真的現場建立"""
+def open_tabs(tag, mp, k, expect_ok=True):
+    """從某個瀏覽器視窗的工具列連開 k 個新分頁（和在網址列輸入網址、開在新分頁一樣）。回傳每一次的結果"""
     bp = bar_page()
     if not bp:
         check(f"{tag}：接得上工具列", False)
-        return
+        return []
     n0 = total_tabs(mp)
     res = []
     for i in range(k):
         ok, r = bp.invoke("web_go", {"input": f"https://example.com/?n={i}", "newTab": True})
-        res.append("成功" if ok else f"失敗：{str(r)[:200]}")
+        res.append("成功" if ok else f"失敗：{str(r)[:260]}")
         time.sleep(2.0)
     time.sleep(2.0)
     n1 = total_tabs(mp)
     bw = browser_windows()
     log(f"  [{tag}] 連開 {k} 個新分頁：", res, f"分頁總數 {n0} → {n1}", [(t, n) for _, t, n in bw])
     shot(f"{tag}_new_tabs")
-    check(f"{tag}：連開 {k} 個新分頁都開得了", all(x == "成功" for x in res) and n1 == n0 + k, f"{res} 分頁總數 {n0} → {n1}")
+    if expect_ok:
+        check(f"{tag}：連開 {k} 個新分頁都開得了", all(x == "成功" for x in res) and n1 == n0 + k, f"{res} 分頁總數 {n0} → {n1}")
+    return res
 
 
 def open_checks(tag, mp):
-    """開一個新的瀏覽器視窗，再連開幾個新分頁"""
+    """開一個新的瀏覽器視窗，再連開幾個新分頁。回傳新視窗的編號"""
     ok, r = mp.invoke("web_add")
     time.sleep(3.0)
     log(f"  [{tag}] 開新視窗：", "成功" if ok else "失敗", json.dumps(r, ensure_ascii=False)[:400] if not ok else (r or {}).get("id"))
@@ -486,12 +533,49 @@ def open_checks(tag, mp):
     check(f"{tag}：開得了新的瀏覽器視窗（工具列＋網頁都建立了）", ok and any(n >= 2 for _, _, n in bw), str(r)[:300] if not ok else str([(t, n) for _, t, n in bw]))
     if not ok:
         check(f"{tag}：建立失敗時沒有留下空的視窗", not any(n < 2 for _, _, n in bw), str([(t, n) for _, t, n in bw]))
-        return
+        return None
     open_tabs(tag, mp, 4)
+    return (r or {}).get("id")
+
+
+def quick_reopen(tag, mp, wid, others=()):
+    """把瀏覽器視窗全部關掉之後馬上（不等它的瀏覽器元件結束）再打開一個"""
+    for o in others:
+        mp.invoke("web_close", {"id": o})
+    mp.invoke("web_close", {"id": wid})
+    time.sleep(0.15)
+    ok, r = mp.invoke("web_open", {"id": wid})
+    time.sleep(3.5)
+    bw = browser_windows()
+    log(f"  [{tag}] 關掉馬上再開：", "成功" if ok else f"失敗 {str(r)[:300]}", [(t, n) for _, t, n in bw], wv_browsers())
+    check(f"{tag}：視窗關掉馬上再開，打得開（工具列＋網頁）", ok and len(bw) == 1 and bw[0][2] >= 2, str(r)[:300] if not ok else str([(t, n) for _, t, n in bw]))
+
+
+def close_all(mp, ids):
+    for i in ids:
+        mp.invoke("web_close", {"id": i})
+    gone = wait_for(lambda: not any("web-profile" in x[1] for x in wv_browsers()) and not browser_windows(), 25, 1)
+    log("  瀏覽器視窗全部關掉之後：", wv_browsers(), "網頁那一份的程序結束了" if gone else "網頁那一份的程序還在")
+    time.sleep(1.0)
+    return gone
+
+
+def reset_policies():
+    for pol in ("ChannelSearchKind", "ReleaseChannels", "BrowserExecutableFolder"):
+        reg_del(pol)
+
+
+def app_part(b):
+    return [x for x in b if x[1] == "程式自己的頁面"]
+
+
+def web_part(b):
+    return [x for x in b if x[1] != "程式自己的頁面"]
 
 
 def run():
     # ===== 第一輪：換版本的時候沒有開著瀏覽器視窗（使用者遇到的狀況） =====
+    m0 = err_mark()
     main = start_app()
     check("程式打開了", bool(main))
     mp = main_page()
@@ -501,32 +585,40 @@ def run():
     b0 = wv_browsers()
     log("一開始的程序：", b0)
     check("程式是用正式版的 WebView2 開起來的", bool(b0) and all(x[0].startswith("正式版") for x in b0), str(b0))
-    # 先確認平常開得起來，再關掉（瀏覽器那一份的程序會結束）
+    seen = [l for l in err_lines(m0) if "[env] App" in l and "記下來沿用" in l]
+    check("程式一啟動就記下主視窗那一份瀏覽器元件（之後建立的都沿用它）", bool(seen), str(seen[:1]))
+    # 先確認平常開得起來
     ok, r = mp.invoke("web_add")
     time.sleep(3.0)
     w1 = (r or {}).get("id") if ok else None
     log("換版本之前開視窗：", "成功" if ok else "失敗", str(r)[:300] if not ok else w1, wv_browsers())
     check("換版本之前：開得了瀏覽器視窗", ok and any(n >= 2 for _, _, n in browser_windows()), str(r)[:300] if not ok else "")
-    if w1:
-        mp.invoke("web_close", {"id": w1})
-        gone = wait_for(lambda: not any("web-profile" in x[1] for x in wv_browsers()) and not browser_windows(), 25, 1)
-        log("關掉視窗之後：", wv_browsers(), "瀏覽器的程序結束了" if gone else "瀏覽器的程序還在")
-        time.sleep(1.0)
+    if not w1:
+        return
+    # 平常的用法：關掉馬上再開（兩次）
+    quick_reopen("平常（沒有換版本）", mp, w1)
+    quick_reopen("平常（沒有換版本）第二次", mp, w1)
+    close_all(mp, [w1])
 
     switch_to_beta()
     time.sleep(1.0)
 
     # 重新打開剛才那個視窗（在主程式的清單點它）
-    if w1:
-        ok, r = mp.invoke("web_open", {"id": w1})
-        time.sleep(3.0)
-        bw = browser_windows()
-        log("換版本之後重新打開原本的視窗：", "成功" if ok else "失敗", str(r)[:400], [(t, n) for _, t, n in bw], wv_browsers())
-        shot("after_switch_reopen")
-        check("換版本之後：原本的瀏覽器視窗打得開（工具列＋網頁）", ok and any(n >= 2 for _, _, n in bw), str(r)[:300] if not ok else str([(t, n) for _, t, n in bw]))
-        if not ok:
-            check("換版本之後：打不開時沒有留下空的視窗", not any(n < 2 for _, _, n in bw), str([(t, n) for _, t, n in bw]))
-    open_checks("換版本之後", mp)
+    ok, r = mp.invoke("web_open", {"id": w1})
+    time.sleep(3.0)
+    bw = browser_windows()
+    b1 = wv_browsers()
+    log("換版本之後重新打開原本的視窗：", "成功" if ok else "失敗", str(r)[:400], [(t, n) for _, t, n in bw], b1)
+    shot("after_switch_reopen")
+    check("換版本之後：原本的瀏覽器視窗打得開（工具列＋網頁）", ok and any(n >= 2 for _, _, n in bw), str(r)[:300] if not ok else str([(t, n) for _, t, n in bw]))
+    if not ok:
+        check("換版本之後：打不開時沒有留下空的視窗", not any(n < 2 for _, _, n in bw), str([(t, n) for _, t, n in bw]))
+    check("換版本之後：程式自己的頁面還是原本那一份（正式版），網頁那一份只有一個程序", len(app_part(b1)) == 1 and app_part(b1)[0][0].startswith("正式版") and len(web_part(b1)) == 1, str(b1))
+    w2 = open_checks("換版本之後", mp)
+    # 新分頁真的載入了網頁（標題是網站給的）
+    got = wait_for(lambda: [t for t in tab_titles(mp) if "Example Domain" in t], 20, 1)
+    log("  分頁標題：", tab_titles(mp))
+    check("換版本之後：新分頁的網頁真的載入了（標題是網站給的）", len(got) >= 1, f"{len(got)} 個分頁的標題是 Example Domain")
 
     # 計時器浮動視窗（換版本之後才第一次建立）
     if game:
@@ -540,39 +632,155 @@ def run():
         shot("after_switch_overlay")
         kids = [c for c in children(ov) if cls(c) == "WRY_WEBVIEW"] if ov else []
         check("換版本之後：計時器浮動視窗建立得了", bool(ov) and len(kids) >= 1, f"hwnd={ov} 網頁元件={len(kids)}")
+    # 換版本之後：全部關掉馬上再開；全部關掉、等網頁那一份結束之後再開
+    quick_reopen("換版本之後", mp, w1, [w2] if w2 else [])
+    close_all(mp, [w1])
+    ok, r = mp.invoke("web_open", {"id": w1})
+    time.sleep(3.0)
+    bw = browser_windows()
+    check("換版本之後：全部關掉、過一陣子再打開，打得開", ok and len(bw) == 1 and bw[0][2] >= 2, str(r)[:300] if not ok else str([(t, n) for _, t, n in bw]))
     b1 = wv_browsers()
     log("第一輪結束時的程序：", b1)
-    check("程式自己的頁面一直用同一份 WebView2（沒有另外開一個新版的）", len([x for x in b1 if x[1] == "程式自己的頁面"]) == 1 and [x for x in b1 if x[1] == "程式自己的頁面"][0][0].startswith("正式版"), str(b1))
+    check("程式自己的頁面一直用同一份 WebView2（沒有另外開一個新版的）", len(app_part(b1)) == 1 and app_part(b1)[0][0].startswith("正式版"), str(b1))
     check("程式沒有當掉", app_proc.poll() is None, f"exit={app_proc.poll()}")
+    errs = [l for l in err_lines(m0) if "建立失敗" in l or "建立不起來" in l or "0x8001" in l or "0x8007" in l]
+    for l in errs[:10]:
+        log("  程式記下的錯誤：", l[:300])
+    check("第一輪：程式自己沒有記下任何建立失敗", not errs, f"{len(errs)} 筆，第一筆：{errs[0][:200] if errs else ''}")
 
     # ===== 第二輪：換版本的時候瀏覽器視窗開著 =====
     stop_app()
-    for pol in ("ChannelSearchKind", "ReleaseChannels", "BrowserExecutableFolder"):
-        reg_del(pol)
+    reset_policies()
     try:
         os.remove(os.path.join(data_dir, "web.json"))
     except Exception:
         pass
+    m0 = err_mark()
     main = start_app()
     mp = main_page()
     check("第二輪：程式打開了、接得上主畫面", bool(main and mp))
     if not mp:
         return
     ok, r = mp.invoke("web_add")
-    time.sleep(3.0)
+    time.sleep(6.0)
     b2 = wv_browsers()
-    log("第二輪，換版本之前開著一個視窗：", "成功" if ok else "失敗", str(r)[:300] if not ok else (r or {}).get("id"), b2)
+    f0 = [n for _, _, n in browser_windows()]
+    log("第二輪，換版本之前開著一個視窗：", "成功" if ok else "失敗", str(r)[:300] if not ok else (r or {}).get("id"), b2, f0)
     check("第二輪：換版本之前開著一個瀏覽器視窗，兩份都是正式版", ok and len(b2) == 2 and all(x[0].startswith("正式版") for x in b2), str(b2))
+    seen = [l for l in err_lines(m0) if "[env] Profile" in l and "記下來沿用" in l]
+    check("第二輪：開了瀏覽器視窗之後，記下網頁那一份瀏覽器元件", bool(seen), str(seen[:1]))
     switch_to_beta()
     time.sleep(1.0)
     # 在開著的那個視窗連開新分頁
     if ok:
         open_tabs("視窗開著時換版本（原本的視窗）", mp, 4)
+        f1 = [n for _, _, n in browser_windows()]
+        check("視窗開著時換版本：新分頁的網頁元件真的加進視窗了", len(f1) == 1 and len(f0) == 1 and f1[0] >= f0[0] + 4, f"{f0} → {f1}")
+        got = wait_for(lambda: [t for t in tab_titles(mp) if "Example Domain" in t], 20, 1)
+        check("視窗開著時換版本：新分頁的網頁真的載入了（標題是網站給的）", len(got) >= 1, f"{len(got)} 個分頁的標題是 Example Domain")
     open_checks("視窗開著時換版本", mp)
+    # 通知（換版本之後才第一次建立）
+    mp.invoke("notify_test")
+    nt = wait_for(lambda: [n for n in named_windows("工具箱通知") if n >= 1], 10, 0.5)
+    shot("after_switch_notify")
+    check("視窗開著時換版本：右下角的通知建立得了", bool(nt), str(named_windows("工具箱通知")))
     b3 = wv_browsers()
     log("第二輪結束時的程序：", b3)
     check("視窗開著時換版本：兩份都還是原本的正式版（沒有另外開新版的）", len(b3) == 2 and all(x[0].startswith("正式版") for x in b3), str(b3))
     check("第二輪：程式沒有當掉", app_proc.poll() is None, f"exit={app_proc.poll()}")
+    errs = [l for l in err_lines(m0) if "建立失敗" in l or "建立不起來" in l or "0x8001" in l or "0x8007" in l]
+    for l in errs[:10]:
+        log("  程式記下的錯誤：", l[:300])
+    check("第二輪：程式自己沒有記下任何建立失敗", not errs, f"{len(errs)} 筆，第一筆：{errs[0][:200] if errs else ''}")
+
+    # ===== 第三輪：程式一打開就換版本（換版本之前什麼都沒開過） =====
+    stop_app()
+    reset_policies()
+    try:
+        os.remove(os.path.join(data_dir, "web.json"))
+    except Exception:
+        pass
+    m0 = err_mark()
+    main = start_app()
+    mp = main_page()
+    check("第三輪：程式打開了、接得上主畫面", bool(main and mp))
+    if not mp:
+        return
+    switch_to_beta()
+    time.sleep(1.0)
+    ok, r = mp.invoke("web_add")
+    time.sleep(6.0)
+    bw = browser_windows()
+    b4 = wv_browsers()
+    log("第三輪，換版本之後才第一次開瀏覽器視窗：", "成功" if ok else "失敗", str(r)[:300] if not ok else (r or {}).get("id"), [(t, n) for _, t, n in bw], b4)
+    shot("round3_window")
+    check("第三輪：換版本之後第一次開瀏覽器視窗，打得開（工具列＋網頁）", ok and any(n >= 2 for _, _, n in bw), str(r)[:300] if not ok else str([(t, n) for _, t, n in bw]))
+    menus = wait_for(lambda: len([n for n in named_windows("瀏覽器選單") if n >= 1]) >= 2 and named_windows("瀏覽器選單"), 15, 1) or named_windows("瀏覽器選單")
+    check("第三輪：瀏覽器的選單（換版本之後才第一次建立）建立得了", len([n for n in menus if n >= 1]) >= 2, str(menus))
+    mp.invoke("notify_test")
+    nt = wait_for(lambda: [n for n in named_windows("工具箱通知") if n >= 1], 10, 0.5)
+    check("第三輪：右下角的通知建立得了", bool(nt), str(named_windows("工具箱通知")))
+    if ok:
+        open_tabs("第三輪", mp, 3)
+    b4 = wv_browsers()
+    log("第三輪結束時的程序：", b4)
+    check("第三輪：程式自己的頁面還是原本那一份（正式版），網頁那一份只有一個程序", len(app_part(b4)) == 1 and app_part(b4)[0][0].startswith("正式版") and len(web_part(b4)) == 1, str(b4))
+    check("第三輪：程式沒有當掉", app_proc.poll() is None, f"exit={app_proc.poll()}")
+    errs = [l for l in err_lines(m0) if "建立失敗" in l or "建立不起來" in l or "0x8001" in l or "0x8007" in l]
+    for l in errs[:10]:
+        log("  程式記下的錯誤：", l[:300])
+    check("第三輪：程式自己沒有記下任何建立失敗", not errs, f"{len(errs)} 筆，第一筆：{errs[0][:200] if errs else ''}")
+
+    # ===== 第四輪：故意關掉「沿用」（查問題用的開關），讓建立真的失敗，看失敗之後有沒有收乾淨 =====
+    stop_app()
+    reset_policies()
+    try:
+        os.remove(os.path.join(data_dir, "web.json"))
+    except Exception:
+        pass
+    m0 = err_mark()
+    main = start_app({"MAOBOO_FRESH_ENV": "1"})
+    mp = main_page()
+    check("第四輪：程式打開了、接得上主畫面", bool(main and mp))
+    if not mp:
+        return
+    ok, r = mp.invoke("web_add")
+    time.sleep(7.0)
+    w1 = (r or {}).get("id") if ok else None
+    f0 = [n for _, _, n in browser_windows()]
+    n_wins = len(wins(mp))
+    log("第四輪，換版本之前開著一個視窗：", "成功" if ok else "失敗", w1, wv_browsers(), "外框", f0, "視窗記錄", n_wins)
+    check("第四輪：換版本之前開得了瀏覽器視窗", bool(w1) and len(f0) == 1 and f0[0] >= 2, str(f0))
+    if not w1:
+        return
+    switch_to_beta()
+    time.sleep(1.0)
+    res = open_tabs("第四輪（不沿用）", mp, 2, expect_ok=False)
+    time.sleep(1.5)
+    f1 = [n for _, _, n in browser_windows()]
+    check("第四輪：不沿用的話，換版本之後新分頁就開不了（跟修正之前一樣，確認這一輪測得到失敗的狀況）", bool(res) and all(x.startswith("失敗") for x in res), str(res)[:300])
+    check("第四輪：開不了時的訊息有講怎麼處理（把工具箱整個結束再重開）", bool(res) and all(friendly(x) for x in res), str(res[:1])[:300])
+    check("第四輪：新分頁開不了時，沒有在視窗裡留下空的外框（不會蓋住原本的網頁）", f1 == f0, f"{f0} → {f1}")
+    ok, r = mp.invoke("web_add")
+    time.sleep(3.0)
+    bw = browser_windows()
+    n2 = len(wins(mp))
+    log("  [第四輪] 開新視窗：", "成功" if ok else f"失敗 {str(r)[:300]}", [(t, n) for _, t, n in bw], "視窗記錄", n2)
+    shot("round4_new_window_failed")
+    check("第四輪：新視窗開不了時的訊息有講怎麼處理", (not ok) and friendly(r), str(r)[:300])
+    check("第四輪：新視窗開不了時，沒有留下空的視窗", len(bw) == 1, str([(t, n) for _, t, n in bw]))
+    check("第四輪：新視窗開不了時，主程式的清單沒有多一筆打不開的記錄", n2 == n_wins, f"{n_wins} → {n2}")
+    close_all(mp, [w1])
+    ok, r = mp.invoke("web_open", {"id": w1})
+    time.sleep(3.0)
+    bw = browser_windows()
+    ws = wins(mp)
+    log("  [第四輪] 重新打開原本的視窗：", "成功" if ok else f"失敗 {str(r)[:300]}", [(t, n) for _, t, n in bw], ws)
+    shot("round4_reopen_failed")
+    check("第四輪：原本的視窗打不開時的訊息有講怎麼處理", (not ok) and friendly(r), str(r)[:300])
+    check("第四輪：原本的視窗打不開時，沒有留下空的視窗", not bw, str([(t, n) for _, t, n in bw]))
+    check("第四輪：原本的視窗打不開時，它的記錄還在（之後可以再開）", any(i == w1 for i, _, _ in ws), str(ws))
+    check("第四輪：程式沒有當掉", app_proc.poll() is None, f"exit={app_proc.poll()}")
 
 
 try:
@@ -583,16 +791,7 @@ except Exception:
     shot("error")
 
 kup(F13)
-for pol in ("ChannelSearchKind", "ReleaseChannels", "BrowserExecutableFolder"):
-    reg_del(pol)
-try:
-    APP_ERR.flush()
-    errs = [l.strip() for l in open(os.path.join(OUT, "app_stderr.txt"), encoding="utf-8", errors="replace") if "建立失敗" in l or "0x8001" in l or "0x8007" in l]
-    for l in errs[:20]:
-        log("  程式記下的錯誤：", l[:300])
-    check("程式自己沒有記下任何「建立失敗」", not errs, f"{len(errs)} 筆，第一筆：{errs[0][:200] if errs else ''}")
-except Exception as e:
-    log("讀不到程式的錯誤記錄", e)
+reset_policies()
 log("\n===== 結果 =====")
 for name, ok, detail in RESULTS:
     log(("PASS" if ok else "FAIL"), name, detail)
