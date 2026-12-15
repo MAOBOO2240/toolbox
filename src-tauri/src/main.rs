@@ -9,6 +9,7 @@ mod dbg;
 mod elevate;
 mod fg;
 mod input;
+mod itemdetail;
 mod itemup;
 mod iconidx;
 mod leveldb_ro;
@@ -491,6 +492,7 @@ fn main() {
             avatar::item_icons,
             avatar::item_icons_by_id,
             avatar::item_text,
+            itemdetail::item_detail,
             itemup::item_updates,
             notify::notify_pending,
             notify::notify_hide,

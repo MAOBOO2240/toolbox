@@ -400,6 +400,63 @@ pub fn img_keys(file: &WzFile, off: usize) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// 一個一個讀 img 最上層的屬性，讀完一個就交給 f（名稱, 這個屬性在檔案裡的位置, 內容），不會把整個 img 留在記憶體裡。
+/// 用在很大的 img（例如商城的 Etc/Commodity.img）：之後要再看某一個屬性，用 parse_at 和這裡給的位置直接讀
+pub fn each_img_child(file: &WzFile, off: usize, f: impl FnMut(&str, usize, Node)) -> Result<(), String> {
+    each_child_in(file.data(), off, f)
+}
+
+fn each_child_in(d: &[u8], off: usize, mut f: impl FnMut(&str, usize, Node)) -> Result<(), String> {
+    let mut r = Reader::new(d, off);
+    if str_block(&mut r, d, off)? != "Property" {
+        return Err("img 開頭不是 Property".into());
+    }
+    r.u16()?;
+    let n = r.cint()?;
+    if !(0..=2_000_000).contains(&n) {
+        return Err("屬性數量異常".into());
+    }
+    for _ in 0..n {
+        let name = str_block(&mut r, d, off)?;
+        let t = r.u8()?;
+        let at = r.p;
+        let v = match t {
+            0 => Node::Null,
+            2 | 11 => Node::Int(r.i16()? as i64),
+            3 | 19 => Node::Int(r.cint()? as i64),
+            20 => Node::Int(r.clong()?),
+            4 => Node::Float(if r.u8()? == 0x80 { r.f32()? as f64 } else { 0.0 }),
+            5 => Node::Float(r.f64()?),
+            8 => Node::Str(str_block(&mut r, d, off)?),
+            9 => {
+                let len = r.u32()? as usize;
+                let start = r.p;
+                let end = start.checked_add(len).filter(|e| *e <= d.len()).ok_or("屬性長度異常")?;
+                let v = extended(&mut r, d, off)?;
+                r.p = end;
+                f(&name, start, v);
+                continue;
+            }
+            _ => return Err(format!("屬性類型異常 {t}（{name}）")),
+        };
+        f(&name, at, v);
+    }
+    Ok(())
+}
+
+/// 讀 each_img_child 給的位置上的那一個屬性（只支援有子項目的那種，例如商城的一筆商品）。
+/// off 是這個 img 在檔案裡的位置
+pub fn parse_at(file: &WzFile, off: usize, pos: usize) -> Result<Node, String> {
+    parse_at_in(file.data(), off, pos)
+}
+
+fn parse_at_in(d: &[u8], off: usize, pos: usize) -> Result<Node, String> {
+    if pos >= d.len() || off >= d.len() {
+        return Err("位置超出檔案範圍".into());
+    }
+    extended(&mut Reader::new(d, pos), d, off)
+}
+
 fn str_block(r: &mut Reader, d: &[u8], img: usize) -> Result<String, String> {
     match r.u8()? {
         0x00 | 0x73 => r.wzstr(),
@@ -788,5 +845,93 @@ impl Data {
             }
             _ => Err(format!("找不到圖片 {link}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 寫一個 WZ 字串（ASCII，零金鑰）
+    fn wstr(out: &mut Vec<u8>, s: &str) {
+        out.push(0x73);
+        out.push((-(s.len() as i32)) as i8 as u8);
+        let mut mask: u8 = 0xAA;
+        for b in s.bytes() {
+            out.push(b ^ mask);
+            mask = mask.wrapping_add(1);
+        }
+    }
+
+    fn cint(out: &mut Vec<u8>, v: i32) {
+        if (-127..=127).contains(&v) {
+            out.push(v as i8 as u8);
+        } else {
+            out.push(0x80);
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+
+    /// 一筆商品（Property，裡面都是整數）
+    fn entry(out: &mut Vec<u8>, name: &str, vals: &[(&str, i32)]) {
+        wstr(out, name);
+        out.push(9);
+        let mut body = Vec::new();
+        wstr(&mut body, "Property");
+        body.extend_from_slice(&0u16.to_le_bytes());
+        cint(&mut body, vals.len() as i32);
+        for (k, v) in vals {
+            wstr(&mut body, k);
+            body.push(3);
+            cint(&mut body, *v);
+        }
+        out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        out.extend_from_slice(&body);
+    }
+
+    #[test]
+    fn each_child_matches_full_parse() {
+        // 前面放一些不相干的位元組，img 不在檔案開頭
+        let mut d = vec![0xEEu8; 7];
+        let off = d.len();
+        wstr(&mut d, "Property");
+        d.extend_from_slice(&0u16.to_le_bytes());
+        cint(&mut d, 4);
+        entry(&mut d, "0", &[("SN", 10000001), ("ItemId", 5060107), ("Count", 1), ("Price", 180)]);
+        entry(&mut d, "1", &[("SN", 10000002), ("ItemId", 5060107), ("Count", 10), ("Price", 1800)]);
+        // 最上層也可能有一般的值
+        wstr(&mut d, "ver");
+        d.push(3);
+        cint(&mut d, 2);
+        entry(&mut d, "2", &[("SN", 10000003), ("ItemId", 1002140), ("Count", 1), ("Price", 3000), ("Period", 90)]);
+
+        let mut r = Reader::new(&d, off);
+        assert_eq!(str_block(&mut r, &d, off).unwrap(), "Property");
+        let full = props(&mut r, &d, off).unwrap();
+
+        let mut seen: Vec<(String, usize, Node)> = Vec::new();
+        each_child_in(&d, off, |k, pos, n| seen.push((k.to_string(), pos, n))).unwrap();
+        assert_eq!(seen.len(), full.len());
+        for ((k, _, n), (fk, fn_)) in seen.iter().zip(full.iter()) {
+            assert_eq!(k, fk);
+            assert_eq!(format!("{n:?}"), format!("{fn_:?}"));
+        }
+        // 用記下的位置再讀一次，和第一次讀到的一樣
+        for (k, pos, n) in &seen {
+            if matches!(n, Node::Props(_)) {
+                let again = parse_at_in(&d, off, *pos).unwrap();
+                assert_eq!(format!("{again:?}"), format!("{n:?}"), "{k}");
+            }
+        }
+        assert_eq!(seen[1].2.get("Price").and_then(|v| v.as_int()), Some(1800));
+        assert_eq!(seen[3].2.get("Period").and_then(|v| v.as_int()), Some(90));
+        // 位置不對時回傳錯誤，不會當掉
+        assert!(parse_at_in(&d, off, d.len() + 5).is_err());
+        assert!(parse_at_in(&d, off, d.len() - 1).is_err());
+        // 長度欄位被改壞時回傳錯誤
+        let mut bad = d.clone();
+        let cut = bad.len() - 3;
+        bad.truncate(cut);
+        assert!(each_child_in(&bad, off, |_, _, _| {}).is_err());
     }
 }

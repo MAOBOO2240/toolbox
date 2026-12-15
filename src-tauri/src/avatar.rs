@@ -433,7 +433,7 @@ struct Layer {
 }
 
 /// 依路徑取得節點，途中遇到 UOL 會跟著跳轉
-fn resolve<'a>(root: &'a Node, path: &str, depth: u32) -> Option<&'a Node> {
+pub(crate) fn resolve<'a>(root: &'a Node, path: &str, depth: u32) -> Option<&'a Node> {
     if depth > 8 {
         return None;
     }
@@ -811,6 +811,11 @@ pub(crate) fn with_ctx<T>(hint: Option<&str>, f: impl FnOnce(&mut Ctx) -> Result
     let out = f(guard.as_mut().unwrap());
     touch();
     out
+}
+
+/// 直接用讀好的遊戲資料（和其他功能共用同一份，閒置時一樣會放開）
+pub(crate) fn with_data<T>(hint: Option<&str>, f: impl FnOnce(&mut Data) -> Result<T, String>) -> Result<T, String> {
+    with_ctx(hint, |ctx| f(&mut ctx.data))
 }
 
 /// 解析好的角色外觀，畫每一格動作時共用

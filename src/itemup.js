@@ -5,7 +5,7 @@
  * - 程式記下遊戲裡所有道具的編號，遊戲改版後列出新增了哪些道具（例如 v282 → v283）
  * - 大改版之後的小更新新增的道具也算在這次大改版裡，下一次大改版才整個換掉
  * - 程式一開啟就在背景檢查（遊戲檔沒變就不會重新讀）
- * - 點道具圖示：顯示遊戲裡的名稱與說明
+ * - 點道具圖示：顯示遊戲裡的名稱與說明，和詳細數值（屬性、能力值、要求、商城售價、遊戲資料裡的全部數值）
  * - 髮型、臉型也列（同一個造型的不同顏色只算一筆）：小圖是只畫頭的頭像，下面寫名稱
  * ========================================================== */
 if (typeof document !== "undefined") (() => {
@@ -377,6 +377,84 @@ if (typeof document !== "undefined") (() => {
     renderFav();
   });
 
+  /* ---------- 詳細數值（和拆檔工具看到的一樣，從遊戲資料讀） ---------- */
+  let moreGen = 0;
+  let rawOpen = false; // 「全部數值」打開過就一直打開
+  const el = (tag, cls, text) => {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  };
+  /** 文字大約多寬（中文算 2、英數算 1） */
+  const textUnits = (t) => [...String(t)].reduce((n, ch) => n + (ch.charCodeAt(0) > 0xff ? 2 : 1), 0);
+  /** 名稱、值兩欄並排；one = 只排一欄（商城售價）；放不下半寬的一列自己佔一整列 */
+  function kvGrid(rows, one) {
+    const g = el("div", "iu-kv" + (one ? " one" : ""));
+    for (const [k, v] of rows) {
+      const r = el("div", "iu-kv-row" + (textUnits(k) + textUnits(v) > 26 ? " wide" : ""));
+      r.append(el("span", "k", k), el("span", "v", v));
+      g.append(r);
+    }
+    return g;
+  }
+  function section(title, body) {
+    const s = el("section", "iu-dsec");
+    s.append(el("h4", "", title), body);
+    return s;
+  }
+  async function loadMore(it, gen) {
+    const box = $("#iuDetMore");
+    box.innerHTML = "";
+    if (!TAURI || isStyle(it.folder)) return;
+    box.append(el("p", "muted", "讀取數值中…"));
+    let d;
+    try {
+      d = await invoke("item_detail", { gameDir: gameDir(), folder: it.folder, id: it.id });
+    } catch (e) {
+      if (gen !== moreGen) return;
+      box.innerHTML = "";
+      box.append(el("p", "muted", `讀不到詳細數值：${e}`));
+      return;
+    }
+    if (gen !== moreGen) return;
+    box.innerHTML = "";
+    if (d.attrs.length) {
+      const a = el("div", "iu-attrs");
+      d.attrs.forEach((t) => a.append(el("span", "iu-attr", t)));
+      box.append(a);
+    }
+    if (d.stats.length) box.append(section("數值", kvGrid(d.stats)));
+    if (d.shop.length) {
+      const rows = d.shop.map((p) => [`${nf.format(p.count)} 個${p.period ? `・${nf.format(p.period)} 天` : ""}`, `${nf.format(p.price)} 點數`]);
+      box.append(section("商城售價", kvGrid(rows, true)));
+    } else if (d.cash || it.folder === "Item/Cash" || it.cash) {
+      box.append(el("p", "muted", d.shop_err ? `讀不到商城售價：${d.shop_err}` : "遊戲資料的商城清單裡沒有賣這個道具（可能是活動、轉蛋或組合包裡的）"));
+    }
+    const total = d.raw.reduce((n, g) => n + g.rows.length + g.more, 0);
+    if (total) {
+      const det = el("details", "iu-raw");
+      det.open = rawOpen;
+      det.addEventListener("toggle", () => { rawOpen = det.open; });
+      det.append(el("summary", "", `遊戲資料裡的全部數值（${nf.format(total)} 項）`));
+      for (const g of d.raw) {
+        det.append(el("h5", "", g.title));
+        const list = el("div", "iu-raw-list");
+        for (const [k, v, h] of g.rows) {
+          const r = el("div", "iu-raw-row");
+          const key = el("span", "k");
+          key.append(el("code", "", k));
+          if (h) key.append(el("small", "", h));
+          r.append(key, el("span", "v", v));
+          list.append(r);
+        }
+        if (g.more) list.append(el("p", "muted", `還有 ${nf.format(g.more)} 項沒有列出來`));
+        det.append(list);
+      }
+      box.append(det);
+    }
+  }
+
   async function openDetail(it) {
     const m = $("#iuModal");
     const style = isStyle(it.folder);
@@ -395,6 +473,8 @@ if (typeof document !== "undefined") (() => {
     const desc = $("#iuDetDesc");
     desc.textContent = "讀取中…";
     m.hidden = false;
+    $(".iu-body").scrollTop = 0;
+    loadMore(it, ++moreGen);
     if (style) {
       // 髮型、臉型沒有說明文字（遊戲裡的名稱前面還會帶顏色），直接告訴去哪裡試戴
       const where = it.folder === HAIR ? "變更髮型" : "變更臉型";
