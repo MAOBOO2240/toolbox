@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 
 const REPO: &str = "MAOBOO2240/toolbox";
 
@@ -218,8 +218,130 @@ fn parse_hash(text: &str) -> Option<String> {
     (h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit())).then_some(h)
 }
 
+/* ---------------- 下載新版本 ---------------- */
+
+/// 下載最多重試幾次（每次都從上次斷掉的地方接著下載）
+const DL_TRIES: usize = 4;
+/// 新版本的壓縮檔最大多少（防止異常的回應把記憶體吃光）
+const DL_MAX: usize = 200 * 1024 * 1024;
+/// 連不上的時限
+const DL_CONNECT: Duration = Duration::from_secs(20);
+/// 下載中途多久完全沒有收到資料才算斷線。
+/// 注意這不是整個下載的時限：以前整個下載限 60 秒，網路慢一點（或檔案變大）就一定下載不完
+const DL_STALL: Duration = Duration::from_secs(30);
+
+/// 一次下載的回應：from = 這次是從第幾個位元組開始給的（0 = 從頭）；total = 整個檔案多大（不知道就 None）
+struct Part {
+    from: usize,
+    total: Option<usize>,
+    body: Box<dyn Read>,
+}
+
+/// 「bytes 1000-4732597/4732598」→（1000, 4732598）
+fn content_range(v: &str) -> Option<(usize, Option<usize>)> {
+    let rest = v.trim().strip_prefix("bytes")?.trim_start_matches([' ', '=']);
+    let (range, total) = rest.split_once('/')?;
+    let start = range.split('-').next()?.trim().parse().ok()?;
+    Some((start, total.trim().parse().ok()))
+}
+
+/// 下載整個檔案。open(n) = 向伺服器要第 n 個位元組之後的內容（n = 0 就是從頭）。
+/// 中途斷線或卡住會重試，而且從已經下載到的地方接著下載（伺服器不肯續傳就重頭來）；
+/// progress(已下載, 總共) 每收到一段資料呼叫一次
+fn fetch_all(mut open: impl FnMut(usize) -> Result<Part, String>, mut progress: impl FnMut(usize, Option<usize>), wait: Duration) -> Result<Vec<u8>, String> {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut last = String::new();
+    for attempt in 0..DL_TRIES {
+        if attempt > 0 {
+            std::thread::sleep(wait);
+        }
+        let part = match open(buf.len()) {
+            Ok(p) => p,
+            Err(e) => {
+                last = e;
+                continue;
+            }
+        };
+        // 伺服器給的起點和已經下載到的地方對不上（不支援續傳、或給了別的範圍）：前面下載的不能用，重頭來
+        if part.from != buf.len() {
+            if part.from != 0 {
+                last = "伺服器回傳的範圍不對".into();
+                buf.clear();
+                continue;
+            }
+            buf.clear();
+        }
+        if part.total.is_some_and(|t| t > DL_MAX) {
+            return Err("新版本的檔案大小異常，已取消更新".into());
+        }
+        let mut body = part.body;
+        let mut chunk = vec![0u8; 64 * 1024];
+        let ended = loop {
+            match body.read(&mut chunk) {
+                Ok(0) => break Ok(()),
+                Ok(n) => {
+                    if buf.len() + n > DL_MAX {
+                        return Err("新版本的檔案大小異常，已取消更新".into());
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    progress(buf.len(), part.total);
+                }
+                Err(e) => break Err(e.to_string()),
+            }
+        };
+        match (ended, part.total) {
+            // 伺服器說的大小和收到的一樣（或沒說大小）：下載完成
+            (Ok(()), Some(t)) if buf.len() == t => return Ok(buf),
+            (Ok(()), None) => return Ok(buf),
+            (Ok(()), Some(t)) if buf.len() > t => {
+                last = "收到的資料比檔案還多".into();
+                buf.clear();
+            }
+            (Ok(()), Some(_)) => last = "連線提早結束".into(),
+            (Err(e), _) => last = e,
+        }
+    }
+    Err(dl_error(&last))
+}
+
+/// 下載失敗時給使用者看的訊息
+fn dl_error(raw: &str) -> String {
+    let low = raw.to_lowercase();
+    if low.contains("timed out") || low.contains("提早結束") || low.contains("closed before") || low.contains("connection") || low.contains("reset") {
+        format!("下載失敗：連線中斷或太不穩定，重試了 {DL_TRIES} 次還是下載不完，請稍後再按「檢查更新」（{raw}）")
+    } else {
+        format!("下載失敗：{raw}")
+    }
+}
+
+/// 向 GitHub 要新版本的壓縮檔，從第 from 個位元組開始
+fn open_asset(agent: &ureq::Agent, url: &str, token: &str, from: usize) -> Result<Part, String> {
+    let mut req = agent.get(url).set("Accept", "application/octet-stream").set("User-Agent", "MAOBOO-updater").set("X-GitHub-Api-Version", "2022-11-28");
+    if !token.trim().is_empty() {
+        req = req.set("Authorization", &format!("Bearer {token}"));
+    }
+    if from > 0 {
+        req = req.set("Range", &format!("bytes={from}-"));
+    }
+    let resp = match req.call() {
+        Ok(r) => r,
+        Err(ureq::Error::Status(403, _)) | Err(ureq::Error::Status(429, _)) => return Err("GitHub 暫時限制下載次數".into()),
+        Err(ureq::Error::Status(404, _)) => return Err("找不到新版本的檔案（可能正在發布更新的版本）".into()),
+        Err(ureq::Error::Status(c, _)) => return Err(format!("GitHub 回應錯誤 {c}")),
+        Err(e) => return Err(e.to_string()),
+    };
+    let len: Option<usize> = resp.header("Content-Length").and_then(|v| v.trim().parse().ok());
+    // 206 = 伺服器照我們要的範圍續傳；其他（200）= 從頭給整個檔案
+    let (start, total) = match (resp.status(), resp.header("Content-Range").and_then(content_range)) {
+        (206, Some((start, total))) => (start, total.or(len.map(|l| l + start))),
+        (206, None) => return Err("伺服器回傳的範圍不對".into()),
+        _ => (0, len),
+    };
+    Ok(Part { from: start, total, body: Box::new(resp.into_reader()) })
+}
+
 /// 下載 MAOBOO.zip → 取出 exe → 和 MAOBOO.sha256 比對 → 正在執行的檔案改名成 .old.exe → 新檔放到原位置 → 開新版本 → 結束自己
-fn install_blocking() -> Result<PathBuf, String> {
+fn install_blocking(progress: impl FnMut(usize, Option<usize>)) -> Result<PathBuf, String> {
     let t = token()?;
     let rel = release(&t)?;
     let asset = rel["assets"]
@@ -227,9 +349,9 @@ fn install_blocking() -> Result<PathBuf, String> {
         .and_then(|a| a.iter().find(|x| x["name"].as_str().map(|n| n.ends_with(".zip")).unwrap_or(false)))
         .ok_or("發行版本裡找不到 MAOBOO.zip")?;
     let url = asset["url"].as_str().ok_or("下載網址錯誤")?;
-    let resp = github(url, &t, "application/octet-stream")?;
-    let mut zip_bytes = Vec::new();
-    resp.into_reader().take(200 * 1024 * 1024).read_to_end(&mut zip_bytes).map_err(|e| format!("下載失敗：{e}"))?;
+    // 不限整個下載的時間（網路慢也下載得完）；連不上、或中途太久沒有資料才算失敗，失敗會接著重試
+    let agent = ureq::AgentBuilder::new().timeout_connect(DL_CONNECT).timeout_read(DL_STALL).timeout_write(DL_STALL).build();
+    let zip_bytes = fetch_all(|from| open_asset(&agent, url, &t, from), progress, Duration::from_secs(2))?;
 
     let mut zip = zip::ZipArchive::new(std::io::Cursor::new(zip_bytes)).map_err(|e| format!("壓縮檔錯誤：{e}"))?;
     let mut exe_bytes = Vec::new();
@@ -267,7 +389,16 @@ fn install_blocking() -> Result<PathBuf, String> {
 
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<(), String> {
-    let exe = tauri::async_runtime::spawn_blocking(install_blocking).await.map_err(|e| e.to_string())??;
+    // 下載進度給設定頁顯示（最多每 0.2 秒一次）
+    let app2 = app.clone();
+    let mut last: Option<std::time::Instant> = None;
+    let progress = move |done: usize, total: Option<usize>| {
+        if last.is_none_or(|t| t.elapsed() >= Duration::from_millis(200)) || total == Some(done) {
+            last = Some(std::time::Instant::now());
+            let _ = app2.emit("update-progress", (done, total));
+        }
+    };
+    let exe = tauri::async_runtime::spawn_blocking(move || install_blocking(progress)).await.map_err(|e| e.to_string())??;
     // 正在倒數的計時器與浮動視窗狀態留給新版本接著用
     crate::timers::save_carry();
     // 告訴新版本要等這個舊版本結束（只能開一個的檢查）
@@ -281,6 +412,140 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    /// 假的連線：給 data 之後看 end——None 正常結束，Some(訊息) 讀到一半出錯
+    struct Fake {
+        data: std::io::Cursor<Vec<u8>>,
+        end: Option<&'static str>,
+    }
+    impl Read for Fake {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            let n = self.data.read(out)?;
+            match (n, self.end) {
+                (0, Some(msg)) => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, msg)),
+                _ => Ok(n),
+            }
+        }
+    }
+    fn part(from: usize, total: Option<usize>, data: &[u8], end: Option<&'static str>) -> Result<Part, String> {
+        Ok(Part { from, total, body: Box::new(Fake { data: std::io::Cursor::new(data.to_vec()), end }) })
+    }
+    fn file(n: usize) -> Vec<u8> {
+        (0..n).map(|i| (i * 31 % 251) as u8).collect()
+    }
+    const NOW: Duration = Duration::from_millis(0);
+
+    #[test]
+    fn download_in_one_go() {
+        let f = file(300_000);
+        let seen = RefCell::new(Vec::new());
+        let got = fetch_all(|from| part(from, Some(f.len()), &f[from..], None), |d, t| seen.borrow_mut().push((d, t)), NOW).unwrap();
+        assert_eq!(got, f);
+        // 進度一路增加，最後剛好是整個檔案
+        let seen = seen.into_inner();
+        assert!(seen.windows(2).all(|w| w[0].0 < w[1].0));
+        assert_eq!(seen.last(), Some(&(f.len(), Some(f.len()))));
+    }
+
+    #[test]
+    fn download_resumes_after_a_stall() {
+        // 使用者遇到的狀況：下載到一半「timed out reading response」。接著從斷掉的地方續傳，不用重頭來
+        let f = file(500_000);
+        let asked = RefCell::new(Vec::new());
+        let got = fetch_all(
+            |from| {
+                asked.borrow_mut().push(from);
+                match asked.borrow().len() {
+                    1 => part(0, Some(f.len()), &f[..200_000], Some("timed out reading response")),
+                    2 => part(from, Some(f.len()), &f[from..350_000], Some("timed out reading response")),
+                    _ => part(from, Some(f.len()), &f[from..], None),
+                }
+            },
+            |_, _| {},
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(got, f);
+        assert_eq!(asked.into_inner(), vec![0, 200_000, 350_000]);
+    }
+
+    #[test]
+    fn download_restarts_when_server_ignores_range() {
+        // 伺服器不肯續傳、重頭給整個檔案：前面下載的丟掉，不會接成壞掉的檔案
+        let f = file(120_000);
+        let n = RefCell::new(0);
+        let got = fetch_all(
+            |_from| {
+                *n.borrow_mut() += 1;
+                if *n.borrow() == 1 {
+                    part(0, Some(f.len()), &f[..50_000], Some("connection reset"))
+                } else {
+                    part(0, Some(f.len()), &f, None)
+                }
+            },
+            |_, _| {},
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(got, f);
+        assert_eq!(*n.borrow(), 2);
+    }
+
+    #[test]
+    fn download_short_body_is_retried_not_accepted() {
+        // 連線提早結束（沒有報錯，但比伺服器說的大小少）：不能當成下載完成
+        let f = file(90_000);
+        let n = RefCell::new(0);
+        let got = fetch_all(
+            |from| {
+                *n.borrow_mut() += 1;
+                if *n.borrow() == 1 {
+                    part(0, Some(f.len()), &f[..10_000], None)
+                } else {
+                    part(from, Some(f.len()), &f[from..], None)
+                }
+            },
+            |_, _| {},
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(got, f);
+    }
+
+    #[test]
+    fn download_gives_up_after_retries() {
+        let f = file(10_000);
+        let n = RefCell::new(0);
+        // 每次都只多給一點點就斷：重試到上限後回報失敗，訊息講得出原因
+        let err = fetch_all(
+            |from| {
+                *n.borrow_mut() += 1;
+                part(from, Some(f.len()), &f[from..from + 10], Some("timed out reading response"))
+            },
+            |_, _| {},
+            NOW,
+        )
+        .unwrap_err();
+        assert_eq!(*n.borrow(), DL_TRIES);
+        assert!(err.contains("連線中斷或太不穩定") && err.contains("timed out reading response"), "{err}");
+        // 連都連不上
+        let err = fetch_all(|_| Err("Dns Failed".into()), |_, _| {}, NOW).unwrap_err();
+        assert_eq!(err, "下載失敗：Dns Failed");
+        // 大小異常直接取消，不重試
+        let err = fetch_all(|_| part(0, Some(DL_MAX + 1), b"x", None), |_, _| {}, NOW).unwrap_err();
+        assert!(err.contains("大小異常"));
+    }
+
+    #[test]
+    fn content_range_header() {
+        assert_eq!(content_range("bytes 1000-4732597/4732598"), Some((1000, Some(4732598))));
+        assert_eq!(content_range("bytes 0-9/*"), Some((0, None)));
+        assert_eq!(content_range("items 0-9/10"), None);
+        assert_eq!(content_range(""), None);
+    }
+
     #[test]
     fn run_number_from_release_name() {
         assert_eq!(super::run_of("工具箱 v1.0.0（編譯 #171）"), 171);

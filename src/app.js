@@ -1849,12 +1849,25 @@ window.App = { invoke, listen, toast, run, store, confirmBox, $, $$, TAURI };
 
   const closeDialog = () => $("#updBackdrop").classList.remove("show");
 
+  // 下載進度（網路慢的時候看得出有在動，不是卡住）
+  const mb = (n) => (n / 1048576).toFixed(1);
+  let installing = false;
+  listen("update-progress", (e) => {
+    if (!installing) return;
+    const [done, total] = e.payload || [];
+    if (!(done >= 0)) return;
+    status(total ? `下載新版本中… ${Math.min(100, Math.floor((done / total) * 100))}%（${mb(done)} / ${mb(total)} MB）` : `下載新版本中…（${mb(done)} MB）`);
+  });
+
   async function install() {
+    if (installing) return;
+    installing = true;
     closeDialog();
     status("下載新版本中…");
     toast("正在下載新版本，完成後會自動重新開啟");
     try { await invoke("update_install"); }
     catch (e) { status(String(e)); toast(String(e)); }
+    finally { installing = false; }
   }
 
   function offer(r) {
