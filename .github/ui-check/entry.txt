@@ -1,1 +1,1 @@
-rtupdate.py
+updcheck.py
